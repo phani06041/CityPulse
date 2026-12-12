@@ -96,7 +96,7 @@ def test_far_away_or_old_is_not_merged(monkeypatch):
     r = run("Pothole near Marathahalli bridge", sender="b")
     assert r["incident_id"] == 1002
     # ~110 m away: outside 75 m.
-    r = run("Pothole at 12.95700, 77.70150", sender="c")
+    r = run("Pothole at 12.95790, 77.70110", sender="c")  # ~110 m north of the Marathahalli Bridge alias
     assert r["incident_id"] == 1003
 
 
@@ -274,3 +274,15 @@ def test_reverse_label(monkeypatch):
     with TestClient(web.app) as c:
         assert c.get("/api/reverse?lat=12.91&lon=77.64").json()["place"] == "Hosur Road, HSR Layout"
         assert c.get("/api/reverse?lat=40.7&lon=-74.0").json()["place"] == ""
+
+
+def test_landmark_aliases_and_nested_place(env):
+    # Famous junctions skip Nominatim and land in the right spot.
+    r = run("Big pothole near Silk Board junction", sender="a")
+    inc = store.get_incident(r["incident_id"])
+    assert abs(inc["lat"] - 12.9177) < 0.001 and abs(inc["lon"] - 77.6238) < 0.001
+    assert "Central Silk Board" in r["text"]
+    # "on <road> near <landmark>" → the landmark, without "see photo".
+    assert geocode.extract_place("Big hole on Outer Ring Road near Bellandur flyover, see photo") == "Bellandur flyover"
+    r2 = run("Big hole on Outer Ring Road near Bellandur flyover, see photo", sender="b")
+    assert r2.get("incident_id")

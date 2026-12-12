@@ -30,9 +30,35 @@ _LANDMARK_WORDS = re.compile(
 )
 _ISSUE_WORDS = re.compile(
     r"\b(pothole|potholes|garbage|trash|waste|streetlight|street light|light|water|logging|"
-    r"footpath|huge|big|large|deep|dangerous|there is|there's|a|an|the|is|are)\b",
+    r"footpath|huge|big|large|deep|dangerous|there is|there's|a|an|the|is|are|see|photo|pic|picture|image|attached)\b",
     re.I,
 )
+
+# Famous Bengaluru landmarks that Nominatim gets wrong or misses. Checked first.
+# (match words, canonical name, lat, lon, locality)
+_ALIASES = [
+    (("silk board",), "Central Silk Board Junction", 12.9177, 77.6238, "HSR Layout"),
+    (("marathahalli bridge", "marathahalli flyover"), "Marathahalli Bridge", 12.9569, 77.7011, "Marathahalli"),
+    (("tin factory",), "Tin Factory", 12.9969, 77.6710, "KR Puram"),
+    (("kr puram", "k r puram", "krishnarajapuram"), "KR Puram", 13.0010, 77.6780, "KR Puram"),
+    (("hebbal flyover", "hebbal"), "Hebbal Flyover", 13.0358, 77.5970, "Hebbal"),
+    (("majestic", "kempegowda bus"), "Majestic (Kempegowda Bus Station)", 12.9767, 77.5713, "Gandhi Nagar"),
+    (("bellandur",), "Bellandur", 12.9260, 77.6762, "Bellandur"),
+    (("sony world",), "Sony World Signal, Koramangala", 12.9367, 77.6267, "Koramangala"),
+    (("forum mall",), "Forum Mall, Koramangala", 12.9346, 77.6113, "Koramangala"),
+    (("domlur flyover", "domlur"), "Domlur", 12.9610, 77.6387, "Domlur"),
+    (("electronic city", "e-city", "ecity"), "Electronic City", 12.8452, 77.6602, "Electronic City"),
+    (("bda complex", "hsr bda"), "BDA Complex, HSR Layout", 12.9116, 77.6389, "HSR Layout"),
+]
+
+
+def alias_lookup(text: str) -> dict | None:
+    low = " " + re.sub(r"[^a-z0-9]+", " ", (text or "").lower()) + " "
+    for words, name, lat, lon, loc in _ALIASES:
+        if any(f" {w} " in low for w in words):
+            return {"lat": lat, "lon": lon, "display_name": name, "locality": loc, "road": "", "place": name}
+    return None
+
 
 _lock = asyncio.Lock()
 _last_call = 0.0
@@ -43,7 +69,12 @@ def extract_place(text: str) -> str:
     t = (text or "").strip()
     m = _PLACE_RE.search(t)
     if m:
-        segs = [x.strip(" .'\"") for x in m.group(1).split(",") if x.strip()]
+        found = m.group(1)
+        # "on Outer Ring Road near Bellandur flyover" → the landmark after the last near/at.
+        inner = list(_PLACE_RE.finditer(found))
+        if inner:
+            found = inner[-1].group(1)
+        segs = [x.strip(" .'\"") for x in found.split(",") if x.strip()]
         place = segs[0] if segs else ""
         # Keep a short area name after the comma ("Forum Mall, Koramangala"),
         # drop a trailing clause ("..., two-wheelers swerving").
@@ -141,6 +172,12 @@ async def geocode(text: str) -> dict:
             base["place"] = ""
         base.update(ok=True, lat=coords[0], lon=coords[1], source="coords",
                     display_name=f"{coords[0]:.5f}, {coords[1]:.5f}")
+        base["latency_ms"] = int((time.perf_counter() - started) * 1000)
+        return base
+
+    hit = alias_lookup(place) or alias_lookup(text)
+    if hit:
+        base.update(hit, ok=True, source="alias")
         base["latency_ms"] = int((time.perf_counter() - started) * 1000)
         return base
 
