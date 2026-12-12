@@ -59,5 +59,6 @@ def route(category: str, corporation: str = "") -> str:
     dept = DEPARTMENTS.get(category, DEPARTMENTS["other"])
     if corporation:
         corp = corporation if "corporation" in corporation.lower() else f"{corporation} City Corporation"
+        corp = corp if corp.lower().startswith(("bengaluru", "bangalore")) else f"Bengaluru {corp}"
         return f"{corp} · {dept}"
     return f"GBA · {dept}"

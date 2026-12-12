@@ -30,7 +30,9 @@ TURSO_AUTH_TOKEN = os.getenv("TURSO_AUTH_TOKEN", "").strip()
 
 DB_PATH = os.getenv("CITYPULSE_DB", str(ROOT / "data" / "citypulse.db"))
 # GBA ward boundaries. KML or GeoJSON, both work. See README "Ward boundaries".
-WARDS_PATH = os.getenv("CITYPULSE_WARDS", str(ROOT / "data" / "wards.kml"))
+WARDS_PATH = os.getenv("CITYPULSE_WARDS") or next(
+    (str(p) for p in (ROOT / "data" / "wards.geojson", ROOT / "data" / "wards.kml") if p.exists()),
+    str(ROOT / "data" / "wards.geojson"))
 def _base_url(raw: str) -> str:
     """Guard against pasted-twice values like 'https://a.comhttps://b.com/'. Keeps the last URL."""
     urls = re.findall(r"https?://[^\s\"']+?(?=https?://|$|\s)", (raw or "").strip())

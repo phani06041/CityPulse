@@ -437,8 +437,58 @@ def score(severity, report_count, first_seen, last_seen, texts, recurring_count=
 def route(category, corporation=""):
     dept = DEPARTMENTS.get(category, DEPARTMENTS["other"])
     if corporation:
-        return f"{corporation if 'corporation' in corporation.lower() else corporation + ' City Corporation'} · {dept}"
+        corp = corporation if "corporation" in corporation.lower() else f"{corporation} City Corporation"
+        corp = corp if corp.lower().startswith(("bengaluru", "bangalore")) else f"Bengaluru {corp}"
+        return f"{corp} · {dept}"
     return f"GBA · {dept}"
+
+
+# ============================ GBA wards ============================
+# 369 wards of the 5 GBA city corporations (Nov 2025 delimitation), downloaded once from the repo.
+WARDS_URL_DEFAULT = "https://raw.githubusercontent.com/phani06041/CityPulse/main/fetch-agent/data/wards.geojson"
+_WARDS = {"list": None, "tried": 0.0}
+
+
+def _ring_has(x, y, ring):
+    inside, j = False, len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _load_wards():
+    if _WARDS["list"] is not None or time.time() - _WARDS["tried"] < 600:
+        return _WARDS["list"] or []
+    _WARDS["tried"] = time.time()
+    try:
+        r = requests.get(_secret("CITYPULSE_WARDS_URL", WARDS_URL_DEFAULT), timeout=8)
+        r.raise_for_status()
+        out = []
+        for f in r.json().get("features", []):
+            g, pr = f.get("geometry") or {}, f.get("properties") or {}
+            polys = [g["coordinates"]] if g.get("type") == "Polygon" else g.get("coordinates", [])
+            xs = [p[0] for poly in polys for p in poly[0]]
+            ys = [p[1] for poly in polys for p in poly[0]]
+            if xs:
+                out.append((min(xs), min(ys), max(xs), max(ys), polys, pr))
+        _WARDS["list"] = out
+    except Exception:
+        _WARDS["list"] = None
+    return _WARDS["list"] or []
+
+
+def ward_lookup(lat, lon):
+    for x0, y0, x1, y1, polys, pr in _load_wards():
+        if x0 <= lon <= x1 and y0 <= lat <= y1:
+            for poly in polys:
+                if _ring_has(lon, lat, poly[0]) and not any(_ring_has(lon, lat, h) for h in poly[1:]):
+                    return {"ward_no": str(pr.get("ward_no") or ""), "ward_name": pr.get("ward_name") or "",
+                            "corporation": pr.get("corporation") or ""}
+    return None
 
 
 def _date(ts):
@@ -750,8 +800,10 @@ def report(text, image_url, sender, started):
         inc["severity"] = max(inc["severity"], cls["severity"])
         inc["last_seen"] = now
     else:
+        ward = ward_lookup(lat, lon) or {"ward_name": geo.get("locality") or "", "ward_no": "", "corporation": ""}
         inc = {"category": cls["category"], "lat": lat, "lon": lon, "place": place, "address": geo.get("road") or "",
-               "ward_name": geo.get("locality") or "", "ward_no": "", "corporation": "", "severity": cls["severity"],
+               "ward_name": ward["ward_name"], "ward_no": ward["ward_no"], "corporation": ward["corporation"],
+               "severity": cls["severity"],
                "short_description": cls["short_description"], "first_seen": now, "last_seen": now,
                "report_count": 1, "status": "open", "recurring_count": 0}
         cols = list(inc)

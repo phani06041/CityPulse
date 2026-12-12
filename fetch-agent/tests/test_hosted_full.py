@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import json as _json
 
 import asyncio
 import sqlite3
@@ -42,6 +43,9 @@ def _decode(a):
     return None if t == "null" else int(a["value"]) if t == "integer" else float(a["value"]) if t == "float" else a["value"]
 
 
+WARDS_FILE = Path(__file__).resolve().parents[1] / "data" / "wards.geojson"
+
+
 @pytest.fixture
 def hosted():
     con = sqlite3.connect(":memory:")
@@ -63,6 +67,9 @@ def hosted():
         return FakeResp({"results": results})
 
     def get(url, params=None, headers=None, timeout=None):
+        if url.endswith("wards.geojson"):
+            calls.setdefault("wards", []).append(url)
+            return FakeResp(_json.loads(WARDS_FILE.read_text()))
         calls["nominatim"].append(params["q"])
         hit = PLACES.get(params["q"].lower())
         return FakeResp([{"lat": str(hit[0]), "lon": str(hit[1]),
@@ -82,7 +89,7 @@ def test_report_merge_and_lookup(hosted):
     run = hosted["run_task"]
     t1 = run("@citypulse-blr Pothole near Marathahalli bridge, two-wheelers swerving", None, "agent1qa")
     assert "Incident #CP-1001" in t1 and "First report here" in t1 and "@citypulse" not in t1
-    assert "Pothole" in t1 and "🏢 **Route to:** GBA · Road Infrastructure" in t1
+    assert "Pothole" in t1 and "🏢 **Route to:** Bengaluru East City Corporation · Road Infrastructure" in t1
     assert "https://citypulse.test/incident/CP-1001" in t1 and "on Agentverse" in t1
     t2 = run("big pothole at marathahalli bridge", None, "agent1qb")
     assert "You're report #2" in t2
@@ -223,3 +230,11 @@ def test_questions_get_the_intro_not_a_geocode_error(hosted):
     assert "Send a photo" in t
     t = run("Pothole somewhere unknownplace", None, "dan")
     assert "couldn't pin" in t
+
+
+def test_reports_get_the_gba_ward(hosted):
+    t = hosted["run_task"]("Pothole near Marathahalli bridge", None, "erin")
+    w = hosted["ward_lookup"](12.9569, 77.7011)
+    assert w and w["ward_no"] == "45" and w["corporation"] == "East"
+    assert "Ward " in t and "City Corporation" in t
+    assert len(hosted["_calls"]["wards"]) == 1  # downloaded once, then cached
