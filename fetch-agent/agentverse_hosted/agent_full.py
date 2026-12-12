@@ -26,6 +26,7 @@ import math
 import os
 import re
 import time
+from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -81,6 +82,10 @@ SCHEMA = [
         ts REAL NOT NULL, text TEXT, image_url TEXT, severity INTEGER, reporter_hash TEXT, classifier TEXT)""",
     "CREATE INDEX IF NOT EXISTS idx_rep_inc ON reports(incident_id)",
     "CREATE TABLE IF NOT EXISTS geocache (q TEXT PRIMARY KEY, result TEXT NOT NULL, ts REAL NOT NULL)",
+    # Actions people take from the reply card: filed (with ticket no), fixed (claim).
+    """CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id INTEGER NOT NULL, ts REAL NOT NULL,
+        kind TEXT NOT NULL, detail TEXT, reporter_hash TEXT)""",
 ]
 
 
@@ -485,8 +490,16 @@ def _map_image(inc):
 
 def _buttons(inc):
     url = f"{_base_url()}/incident/{code(inc['id'])}"
-    return (f"[🗺️ **Open live map**]({url}) · [📋 **Copy complaint**]({url}#c) · "
-            f"[📣 **Report another**]({_base_url()}/#report)")
+    c = code(inc["id"])
+    share = (f"{CATEGORY_LABEL[inc['category']][1]} at {inc.get('place') or 'Bengaluru'}: "
+             f"{inc['report_count']} report{'s' if inc['report_count'] > 1 else ''} on CityPulse. "
+             f"Seen it too? Add yours: {url}")
+    links = (f"[🗺️ **Open live map**]({url}) · [📋 **Copy complaint**]({url}#c) · "
+             f"[💬 **Share on WhatsApp**](https://wa.me/?text={quote(share)}) · "
+             f"[𝕏 **Post**](https://x.com/intent/post?text={quote(share)})")
+    replies = (f"**Reply with:** `me too {c}` (add your report) · `filed {c} <ticket no>` (log your GBA "
+               f"complaint) · `fixed {c}` (it's repaired) · `status near <area>`")
+    return links + "\n\n" + replies
 
 
 def _card(inc, merged, already, reasons, now, footer, view=False):
@@ -527,7 +540,8 @@ HELP = (f"### 🏙️ {AGENT_NAME} · Bengaluru's civic issue agent\n\n"
         "- `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
         "- `Garbage dumped opposite Forum Mall, Koramangala`\n"
         "- `Streetlight out at 12.9352, 77.6245`\n\n"
-        "**Also:** `status near Indiranagar` (open issues within 2 km) · `CP-1001` (one incident)\n\n")
+        "**Also:** `status near Indiranagar` (open issues within 2 km) · `CP-1001` (one incident) · "
+        "`me too CP-1001` · `filed CP-1001 <ticket>` · `fixed CP-1001`\n\n")
 _MENTION_RE = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
 _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
 
@@ -588,6 +602,18 @@ def report(text, image_url, sender, started):
              now - DEDUPE_WINDOW_DAYS * 86400, lat - d, lat + d, lon - d, lon + d)
     best = min(((r, haversine_m(lat, lon, r["lat"], r["lon"])) for r in rows), key=lambda x: x[1], default=None)
     already = merged = False
+    if not (best and best[1] <= DEDUPE_RADIUS_M):
+        # Was something fixed here before? Then it came back: reopen it as recurring.
+        fixed = q("SELECT * FROM incidents WHERE category=? AND status='fixed' AND last_seen>=? "
+                  "AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?", cls["category"], now - 90 * 86400,
+                  lat - d, lat + d, lon - d, lon + d)
+        back = min(((r, haversine_m(lat, lon, r["lat"], r["lon"])) for r in fixed), key=lambda x: x[1], default=None)
+        if back and back[1] <= DEDUPE_RADIUS_M:
+            back[0]["status"] = "open"
+            back[0]["recurring_count"] = (back[0].get("recurring_count") or 0) + 1
+            q("UPDATE incidents SET status='open', recurring_count=? WHERE id=?",
+              back[0]["recurring_count"], back[0]["id"])
+            best = back
     if best and best[1] <= DEDUPE_RADIUS_M:
         inc, merged = best[0], True
         already = bool(rhash) and bool(q("SELECT 1 AS x FROM reports WHERE incident_id=? AND reporter_hash=?",
@@ -620,6 +646,62 @@ def report(text, image_url, sender, started):
     return _card(inc, merged, already, reasons, now, _footer(cls, started))
 
 
+_ACTION_RE = re.compile(r"^\s*(me ?too|\+1|same here|filed|logged|fixed|repaired|done)\s*#?\s*CP-?(\d+)\s*(.*)$", re.I)
+
+
+def action(kind, iid, rest, sender, started):
+    rows = q("SELECT * FROM incidents WHERE id=?", iid)
+    if not rows:
+        return f"🏙️ **{AGENT_NAME}**\n\nNo incident {code(iid)} yet. Check the number on the live map: {_base_url()}/"
+    inc, now, rhash = rows[0], time.time(), hash_reporter(sender)
+    c, url = code(iid), f"{_base_url()}/incident/{code(iid)}"
+    if kind in ("me too", "metoo", "+1", "same here"):
+        texts = [r["text"] or "" for r in q("SELECT text FROM reports WHERE incident_id=?", iid)]
+        if rhash and q("SELECT 1 AS x FROM reports WHERE incident_id=? AND reporter_hash=?", iid, rhash):
+            msg = f"You've already added your report to {c}. Share it so neighbours can add theirs."
+        else:
+            q("INSERT INTO reports (incident_id, ts, text, image_url, severity, reporter_hash, classifier) "
+              "VALUES (?,?,?,?,?,?,?)", iid, now, f"me too {c}", None, inc["severity"], rhash, "me-too")
+            inc["report_count"] += 1
+            inc["last_seen"] = now
+            if inc["status"] == "fixed":
+                inc["status"], inc["recurring_count"] = "open", (inc["recurring_count"] or 0) + 1
+            inc["priority_score"], inc["priority_level"], _ = score(
+                inc["severity"], inc["report_count"], inc["first_seen"], now, texts, inc["recurring_count"], now)
+            inc["complaint"] = re.sub(r"Reported by \S+ citizens?", f"Reported by {inc['report_count']} citizens",
+                                      inc["complaint"] or "")
+            q("UPDATE incidents SET report_count=?, last_seen=?, status=?, recurring_count=?, priority_score=?, "
+              "priority_level=?, complaint=? WHERE id=?", inc["report_count"], now, inc["status"],
+              inc["recurring_count"], inc["priority_score"], inc["priority_level"], inc["complaint"], iid)
+            msg = f"🔥 **You're report #{inc['report_count']}** on {c}. Priority is now **{inc['priority_level']}**."
+    elif kind in ("filed", "logged"):
+        ticket = re.sub(r"[^\w\-/#]", "", rest)[:40]
+        q("INSERT INTO events (incident_id, ts, kind, detail, reporter_hash) VALUES (?,?,?,?,?)",
+          iid, now, "filed", ticket, rhash)
+        n = q("SELECT COUNT(*) AS n FROM events WHERE incident_id=? AND kind='filed'", iid)[0]["n"]
+        msg = (f"📨 Logged: complaint for {c} filed with GBA{f' (ticket **{ticket}**)' if ticket else ''}. "
+               f"{n} filing{'s' if n > 1 else ''} recorded. When it's repaired, reply `fixed {c}`.")
+    else:  # fixed
+        claims = {r["reporter_hash"] for r in q(
+            "SELECT reporter_hash FROM events WHERE incident_id=? AND kind='fixed'", iid)}
+        if rhash and rhash not in claims:
+            q("INSERT INTO events (incident_id, ts, kind, detail, reporter_hash) VALUES (?,?,?,?,?)",
+              iid, now, "fixed", "", rhash)
+            claims.add(rhash)
+        reporters = {r["reporter_hash"] for r in q("SELECT reporter_hash FROM reports WHERE incident_id=?", iid)}
+        # Closed when someone who reported it says so, or when two different people do.
+        if inc["status"] != "fixed" and (rhash in reporters or len(claims) >= 2):
+            q("UPDATE incidents SET status='fixed', last_seen=? WHERE id=?", now, iid)
+            msg = (f"✅ **{c} marked fixed.** Thanks for checking! If it comes back, report it again and "
+                   "CityPulse will flag it as recurring.")
+        elif inc["status"] == "fixed":
+            msg = f"✅ {c} is already marked fixed."
+        else:
+            msg = f"👍 Noted. {c} closes once one more person (or an original reporter) confirms it's fixed."
+    return (f"### 🏙️ CityPulse · {c}\n\n{msg}\n\n[🗺️ **Open live map**]({url})\n\n"
+            f"{_footer(None, started)}")
+
+
 def run_task(user_text, image_url=None, sender=""):
     started = time.monotonic()
     text = _MENTION_RE.sub("", user_text or "").strip()
@@ -632,6 +714,10 @@ def run_task(user_text, image_url=None, sender=""):
     m = _STATUS_RE.match(text)
     if m:
         return status_near(m.group(1).strip(" ?."), started)
+    a = _ACTION_RE.match(text)
+    if a and not image_url:
+        kind = a.group(1).lower().replace("repaired", "fixed").replace("done", "fixed")
+        return action(kind, int(a.group(2)), a.group(3).strip(), sender, started)
     cm = re.search(r"CP-?(\d+)", text, re.I)
     if cm and len(text) < 20 and not image_url:
         return show_incident(int(cm.group(1)), started)

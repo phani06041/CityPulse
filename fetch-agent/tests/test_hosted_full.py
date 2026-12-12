@@ -149,3 +149,27 @@ def test_card_has_map_picture_and_buttons(hosted):
     assert "[🗺️ **Open live map**](https://citypulse.test/incident/CP-1001)" in t
     assert "`▰▰▰▱▱` 3/5" in t or "`▰▰▰▰▱` 4/5" in t
     assert "### 🏙️ CityPulse · Incident #CP-1001" in t
+
+
+def test_action_commands_and_recurring(hosted):
+    run = hosted["run_task"]
+    t = run("Pothole near Marathahalli bridge", None, "alice")
+    assert "wa.me/?text=" in t and "x.com/intent/post?text=" in t and "`me too CP-1001`" in t
+    # me too
+    t = run("me too CP-1001", None, "bob")
+    assert "You're report #2" in t
+    assert "already added" in run("me too #CP-1001", None, "bob")
+    # filed with a ticket number
+    t = run("filed CP-1001 SAH-12345", None, "bob")
+    assert "ticket **SAH-12345**" in t
+    assert hosted["q"]("SELECT detail FROM events WHERE kind='filed'")[0]["detail"] == "SAH-12345"
+    # fixed: a stranger alone doesn't close it; an original reporter does
+    assert "one more person" in run("fixed CP-1001", None, "carol")
+    assert "marked fixed" in run("fixed CP-1001", None, "alice")
+    assert hosted["q"]("SELECT status FROM incidents WHERE id=1001")[0]["status"] == "fixed"
+    # comes back: a new report at the same spot reopens it as recurring
+    t = run("Pothole near Marathahalli bridge again", None, "dave")
+    assert "Incident #CP-1001" in t and "came back after a fix" in t
+    inc = hosted["q"]("SELECT status, recurring_count FROM incidents WHERE id=1001")[0]
+    assert inc == {"status": "open", "recurring_count": 1}
+    assert "No incident CP-9999" in run("me too CP-9999", None, "x")
