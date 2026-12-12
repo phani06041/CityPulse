@@ -490,3 +490,29 @@ def test_turso_replica_resyncs(monkeypatch):
     store.get_incident(1001)
     assert synced == [1]  # once, then not again within 15 s
     monkeypatch.setattr(store, "_con", raw)
+
+
+def test_page_works_without_javascript(monkeypatch):
+    """Reviewers saw an embedded view with no map and no list: the list, paging and form must work as plain HTML."""
+    from fastapi.testclient import TestClient
+    import web
+
+    web._RATE.clear()
+    with TestClient(web.app) as c:
+        home = c.get("/").text
+        assert 'action="/report"' in home and 'name="text"' in home and 'name="where"' in home
+        assert "No reports yet" in home and 'id="framebar"' in home
+        r = c.post("/report", content="text=Big+pothole+bikes+swerving&where=Marathahalli+bridge",
+                   headers={"Content-Type": "application/x-www-form-urlencoded"})
+        assert r.status_code == 200 and "Report received" in r.text and "/incident/CP-1001" in r.text
+        bad = c.post("/report", content="text=pothole&where=", headers={"Content-Type": "application/x-www-form-urlencoded"})
+        assert "⚠️" in bad.text
+        for k in range(12):
+            store_lat = 12.90 + k * 0.01
+            c.post("/api/report", json={"text": "garbage pile", "lat": store_lat, "lon": 77.60, "client_id": f"b{k}"})
+        home = c.get("/").text
+        assert home.count('class="row r') == 10 and 'href="/?page=2#list"' in home
+        p2 = c.get("/?page=2").text
+        assert p2.count('class="row r') == 3 and "11–13 of 13" in p2
+        assert "basemaps.cartocdn.com" in home and "cdn.jsdelivr.net" in home
+        assert "Report an issue" in c.get("/incident/CP-1001").text

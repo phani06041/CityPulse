@@ -86,8 +86,10 @@ def api_incident(code: str):
 HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="preconnect" href="https://a.basemaps.cartocdn.com"><link rel="preconnect" href="https://b.basemaps.cartocdn.com">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>if(!window.L)document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\\/script>')</script>
 <style>
 :root{{--bg:#fff8f0;--fg:#1d1537;--mut:#6b5f86;--card:#fff;--line:#eadff7;
 --crit:#e11d48;--high:#f97316;--med:#eab308;--low:#16a34a;--acc:#7c3aed}}
@@ -104,7 +106,12 @@ main{{max-width:1150px;margin:0 auto;padding:18px}}
 .t0{{background:linear-gradient(135deg,#7c3aed,#c026d3)}} .t1{{background:linear-gradient(135deg,#0ea5e9,#2563eb)}}
 .t2{{background:linear-gradient(135deg,#10b981,#059669)}} .t3{{background:linear-gradient(135deg,#f97316,#e11d48)}}
 .t4{{background:linear-gradient(135deg,#f59e0b,#d97706)}}
-#map{{height:520px;border-radius:16px;border:3px solid #fff;box-shadow:0 8px 28px #7c3aed33}}
+#map{{height:520px;border-radius:16px;border:3px solid #fff;box-shadow:0 8px 28px #7c3aed33;background:#eef2f7}}
+.mapfail{{height:100%;display:grid;place-items:center;text-align:center;padding:20px;font-weight:600}}
+.framebar{{display:none;background:#14532d;color:#fff;text-align:center;padding:8px;font-weight:600}} .framebar a{{color:#fde68a}}
+.cta{{display:inline-block;background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff!important;padding:9px 16px;border-radius:99px;text-decoration:none;font-weight:700}}
+.pager a{{display:inline-block;min-width:38px;text-align:center;padding:7px 12px;border-radius:99px;border:1px solid #ddd6fe;color:#5b21b6;text-decoration:none;font-weight:600;background:#fff}}
+.pager a.on{{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff;border:0}}
 .list{{margin-top:16px;background:var(--card);border-radius:16px;overflow:hidden;box-shadow:0 8px 24px #7c3aed1f}}
 .row{{display:flex;gap:10px;padding:10px 14px;border-top:1px solid var(--line);align-items:center;border-left:5px solid #c4b5fd;transition:background .15s}}
 .row:first-child{{border-top:0}} a.row:hover{{background:#faf5ff}}
@@ -229,16 +236,26 @@ HEAD = HEAD + THEME_TOP.replace("{", "{{").replace("}", "}}")
 FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1)
 # ---- end Merry Shipmas theme ---------------------------------------------------------
 
+TILES_JS = """
+function cpTiles(map){
+  const carto=L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    {maxZoom:19,subdomains:'abcd',updateWhenIdle:false,keepBuffer:4,attribution:'© OpenStreetMap contributors © CARTO'}).addTo(map);
+  let bad=0; carto.on('tileerror',()=>{ if(++bad===4){ map.removeLayer(carto);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);} });
+}
+"""
+
 MAP_JS = """
 const COL={CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'};
-const map=L.map('map').setView([12.9716,77.5946],11);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-fetch('/api/incidents').then(r=>r.json()).then(items=>{
+let map=null;
+if(window.L){ map=L.map('map',{preferCanvas:true}).setView([12.9716,77.5946],11); cpTiles(map); }
+else { document.getElementById('map').innerHTML='<div class="mapfail">🗺️ The map could not load in this view. <a href="/" target="_blank" rel="noopener">Open CityPulse in a new tab ↗</a></div>'; }
+fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
   const list=document.getElementById('list'); const pts=[]; const rows=[];
   items.forEach(i=>{
     const r=6+Math.min(i.reports,8)*2;
-    L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2})
+    if(map) L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2})
      .addTo(map).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
        ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
     pts.push([i.lat,i.lon]);
@@ -249,8 +266,8 @@ fetch('/api/incidents').then(r=>r.json()).then(items=>{
       ${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`;
     rows.push(d);
   });
-  if(pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14});
-  if(!items.length){ list.innerHTML='<div class="row mut">No reports yet.</div>'; return; }
+  if(map&&pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14});
+  if(!items.length) return;  // keep the server-rendered list
   const PER=10, pages=Math.ceil(rows.length/PER), pager=document.getElementById('pager');
   const show=p=>{ list.replaceChildren(...rows.slice(p*PER,(p+1)*PER));
     if(pages<2){ pager.innerHTML=''; return; }
@@ -391,10 +408,10 @@ REPORT_FORM = """
   <h2 style="margin:0 0 4px">📣 Report an issue</h2>
   <p class="mut" style="margin:0 0 10px">Pothole, garbage or a broken streetlight in Bengaluru? Same agent as
   <a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener">@citypulse-bengaluru on ASI:One</a>. Reports of the same problem get merged.</p>
-  <form id="rf">
-    <textarea id="rt" rows="2" maxlength="500" placeholder="What's wrong? e.g. Big pothole, two-wheelers swerving" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"></textarea>
+  <form id="rf" method="post" action="/report">
+    <textarea id="rt" name="text" rows="2" maxlength="500" placeholder="What's wrong? e.g. Big pothole, two-wheelers swerving" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"></textarea>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
-      <input id="rw" maxlength="200" placeholder="Where? Landmark + area, e.g. near Silk Board junction" style="flex:1;min-width:220px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)">
+      <input id="rw" name="where" maxlength="200" placeholder="Where? Landmark + area, e.g. near Silk Board junction" style="flex:1;min-width:220px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)">
       <button type="button" id="loc">📍 Use my location</button>
       <label class="mut" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="file" id="rp" accept="image/*"> 📷 Photo (optional)</label>
     </div>
@@ -452,8 +469,39 @@ $('rf').onsubmit=async e=>{ e.preventDefault(); const t0=Date.now(); $('rs').dis
 """
 
 
+PER_PAGE = 10
+DEMO_PILL = '<span class="pill demo">demo</span>'
+
+
+def _list_html(items: list[dict], page: int) -> tuple[str, str]:
+    """First render of the incident list and pager, so it works even where scripts don't run."""
+    if not items:
+        return '<div class="row mut">No reports yet. Be the first: use the form above.</div>', ""
+    pages = (len(items) + PER_PAGE - 1) // PER_PAGE
+    page = max(0, min(page, pages - 1))
+    rows = "".join(
+        f'<a class="row r{_e(i["priority"])}" href="/incident/{_e(i["code"])}" style="text-decoration:none;color:inherit">'
+        f'<span class="emo">{_e(i["emoji"])}</span><span class="grow"><b>{_e(i["label"])}</b> · {_e(i["place"])}'
+        f' <span class="mut">{("· " + _e(i["ward"])) if i["ward"] else ""}</span></span>'
+        f'<span class="mut">{i["reports"]} report{"s" if i["reports"] > 1 else ""}</span>'
+        f'{DEMO_PILL if i["demo"] else ""}'
+        f'<span class="pill {_e(i["priority"])}">{_e(i["priority"])}</span></a>'
+        for i in items[page * PER_PAGE:(page + 1) * PER_PAGE])
+    if pages < 2:
+        return rows, ""
+    links = "".join(f'<a class="{"on" if k == page else ""}" href="/?page={k + 1}#list">{k + 1}</a>' for k in range(pages))
+    prev = f'<a href="/?page={page}#list">‹ Prev</a>' if page else ""
+    nxt = f'<a href="/?page={page + 2}#list">Next ›</a>' if page < pages - 1 else ""
+    return rows, (f'{prev}{links}{nxt}<span class="mut">{page * PER_PAGE + 1}–{min(len(items), (page + 1) * PER_PAGE)}'
+                  f' of {len(items)}</span>')
+
+
+FRAME_JS = """try{ if(window.top!==window.self){ document.getElementById('framebar').style.display='block'; } }catch(e){
+  document.getElementById('framebar').style.display='block'; }"""
+
+
 @app.get("/", response_class=HTMLResponse)
-def index():
+def index(page: int = 1, msg: str = ""):
     s = store.stats()
     tiles = "".join(
         f'<div class="tile t{n}"><i>{icon}</i><b>{v:,}</b><span>{k}</span></div>'
@@ -463,9 +511,38 @@ def index():
             ("🔁", "Duplicate reports merged", s["merged"]),
             ("🚨", "High priority, open", s["high"]),
             ("♻️", "Recurring after fix", s["recurring"]))))
-    return HEAD.format(title="CityPulse · Bengaluru civic issues map") + f"""
-<main>{REPORT_FORM}<div class="tiles">{tiles}</div><div id="map"></div><div class="list" id="list"></div><div class="pager" id="pager"></div></main>
-<script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
+    items = [_public(i) for i in store.list_incidents()]
+    rows, pager = _list_html(items, page - 1)
+    note = f'<div class="card" id="result">{msg}</div>' if msg else ""
+    bar = ('<div class="framebar" id="framebar">You\'re seeing CityPulse inside another page. '
+           '<a href="/" target="_blank" rel="noopener">Open it full size ↗</a> for the live map and reporting.</div>')
+    return HEAD.format(title="CityPulse · Bengaluru civic issues map") + bar + f"""
+<main>{note}{REPORT_FORM}<div class="tiles">{tiles}</div>
+<div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list below has every incident.</div></noscript></div>
+<div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></main>
+<script>{FRAME_JS}</script><script>{TILES_JS}</script><script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
+
+
+@app.post("/report", response_class=HTMLResponse)
+async def form_report(request: Request):
+    """The report form without JavaScript (plain HTML post): text + where, no photo."""
+    from urllib.parse import parse_qs
+
+    raw = (await request.body())[:4000].decode("utf-8", "replace")
+    form = {k: v[0] for k, v in parse_qs(raw).items()}
+    try:
+        res = await web_report(WebReport(text=form.get("text", ""), where=form.get("where", "")), request)
+    except HTTPException as exc:
+        return index(1, f"⚠️ {_e(exc.detail)}")
+    code = res.get("incident")
+    link = f' <a class="cta" href="/incident/{_e(code)}">Open {_e(code)}</a>' if code else ""
+    import re
+
+    body = _e(res.get("text", ""))
+    body = re.sub(r"!\[([^\]]*)\]\((https?://[^)\s]+)\)", r'<img src="\2" alt="\1" style="max-width:100%;border-radius:10px">', body)
+    body = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', body)
+    body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", body).replace("\n", "<br>")
+    return index(1, f"<b>✅ Report received.</b>{link}<blockquote>{body}</blockquote>")
 
 
 @app.get("/incident/{code}", response_class=HTMLResponse)
@@ -488,6 +565,7 @@ def incident_page(code: str):
     return HEAD.format(title=f"{p['code']} · {p['label']} · CityPulse").replace("</head>", og, 1) + f"""
 <main>
 <div class="card">
+  <p style="float:right;margin:0"><a class="cta" href="/#report">📣 Report an issue</a></p>
   <h2 style="margin:0 0 6px">{_e(p['emoji'])} {_e(p['label'])} · {_e(p['code'])} {demo}<span class="pill {_e(p['priority'])}">{_e(p['priority'])}</span></h2>
   <div>📍 {_e(p['place'])}{', ' + _e(ward) if ward else ''}</div>
   <div>👥 {p['reports']} report{'s' if p['reports'] > 1 else ''} · first seen {_e(pipeline._date(inc['first_seen']))} · status: {_e(p['status'])} · severity {p['severity']}/5</div>
@@ -500,9 +578,10 @@ def incident_page(code: str):
 <div class="list">{rows}</div>
 </main>
 <script>
+{TILES_JS}
 const d={data};const COL={{CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'}};
 const map=L.map('map').setView([d.lat,d.lon],17);
-L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',{{maxZoom:19,attribution:'© OpenStreetMap'}}).addTo(map);
+cpTiles(map);
 L.circle([d.lat,d.lon],{{radius:{int(config.DEDUPE_RADIUS_M)},color:COL[d.pr]||'#555',fillOpacity:.15}}).addTo(map);
 L.circleMarker([d.lat,d.lon],{{radius:8,color:COL[d.pr]||'#555',fillOpacity:.8}}).addTo(map);
 </script>""" + FOOT
