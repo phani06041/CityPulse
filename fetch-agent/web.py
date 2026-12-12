@@ -10,8 +10,12 @@ import json
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException
+import time
+from collections import defaultdict, deque
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
 
 from citypulse import config, pipeline, priority, store, wards
 
@@ -108,7 +112,7 @@ footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
 <header><h1>🏙️ <a href="/" style="color:inherit;text-decoration:none">CityPulse</a></h1>
 <p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p></header>"""
 
-FOOT = """<footer>Report an issue: send a photo and one line to the CityPulse agent on ASI:One.
+FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-blr">@citypulse-blr on ASI:One</a>.
 Map data © OpenStreetMap contributors. Items marked <span class="pill demo">demo</span> are sample data.</footer></body></html>"""
 
 MAP_JS = """
@@ -137,6 +141,106 @@ fetch('/api/incidents').then(r=>r.json()).then(items=>{
 """
 
 
+class WebReport(BaseModel):
+    text: str = ""
+    where: str = ""
+    lat: float | None = None
+    lon: float | None = None
+    image: str | None = None      # data:image/jpeg;base64,... (resized in the browser)
+    client_id: str = ""           # random id kept in the browser, so repeat reports merge
+
+
+_RATE: dict[str, deque] = defaultdict(deque)
+_RATE_MAX, _RATE_WINDOW = 20, 3600
+_MAX_IMAGE_CHARS = 4_000_000   # ~3 MB of base64
+
+
+def _rate_ok(key: str) -> bool:
+    q, now = _RATE[key], time.time()
+    while q and now - q[0] > _RATE_WINDOW:
+        q.popleft()
+    if len(q) >= _RATE_MAX:
+        return False
+    q.append(now)
+    return True
+
+
+@app.post("/api/report")
+async def web_report(body: WebReport, request: Request):
+    """Same pipeline as the ASI:One agent, for people testing from the browser."""
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+    if not _rate_ok(ip or "anon"):
+        raise HTTPException(429, "Too many reports from here. Try again in an hour.")
+    text = (body.text or "").strip()[:500]
+    where = (body.where or "").strip()[:200]
+    if body.lat is not None and body.lon is not None and 12.0 < body.lat < 14.0 and 77.0 < body.lon < 78.5:
+        where = f"{where} {body.lat:.5f}, {body.lon:.5f}".strip()
+    image = body.image if body.image and body.image.startswith("data:image/") else None
+    if image and len(image) > _MAX_IMAGE_CHARS:
+        raise HTTPException(413, "Photo too large. Try a smaller one.")
+    if not text and not image:
+        raise HTTPException(400, "Describe the issue or add a photo.")
+    if not where:
+        raise HTTPException(400, "Say where it is: a landmark and area, or tap Use my location.")
+    sender = "web:" + (body.client_id or ip or "anon")[:64]
+    res = await pipeline.run_specialist_task(text, image_url=image, sender=sender, where=where)
+    inc_id = res.get("incident_id")
+    return {"text": res.get("text", ""), "model": res.get("model"), "latency_ms": res.get("latency_ms"),
+            "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False)}
+
+
+REPORT_FORM = """
+<div class="card" id="report">
+  <h2 style="margin:0 0 4px">📣 Report an issue</h2>
+  <p class="mut" style="margin:0 0 10px">Pothole, garbage or a broken streetlight in Bengaluru? Same agent as
+  <a href="https://asi1.ai/ai/citypulse-blr" target="_blank" rel="noopener">@citypulse-blr on ASI:One</a>. Reports of the same problem get merged.</p>
+  <form id="rf">
+    <textarea id="rt" rows="2" maxlength="500" placeholder="What's wrong? e.g. Big pothole, two-wheelers swerving" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"></textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+      <input id="rw" maxlength="200" placeholder="Where? Landmark + area, e.g. near Silk Board junction" style="flex:1;min-width:220px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)">
+      <button type="button" id="loc">📍 Use my location</button>
+      <label class="mut" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="file" id="rp" accept="image/*"> 📷 Photo (optional)</label>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button type="submit" id="rs" style="background:var(--acc);color:#fff;border-color:var(--acc)">Send report</button>
+      <span class="mut" id="rmsg"></span>
+      <span class="mut" style="margin-left:auto;font-size:13px">Try the samples:
+        <a href="#" data-t="Big pothole, two-wheelers swerving" data-w="near Silk Board junction">pothole</a> ·
+        <a href="#" data-t="Garbage pile spilling onto the road" data-w="80 Feet Road, Koramangala 4th Block">garbage</a> ·
+        <a href="#" data-t="Streetlight not working, very dark at night" data-w="BDA Complex, HSR Layout">streetlight</a></span>
+    </div>
+  </form>
+  <div id="rout" style="display:none;margin-top:12px"></div>
+</div>"""
+
+REPORT_JS = r"""
+(function(){
+const $=id=>document.getElementById(id); let lat=null, lon=null, img=null;
+let cid; try{cid=localStorage.getItem('cp_cid')||(Math.random().toString(36).slice(2)+Date.now().toString(36)); localStorage.setItem('cp_cid',cid);}catch(e){cid=Math.random().toString(36).slice(2);}
+document.querySelectorAll('[data-t]').forEach(a=>a.onclick=e=>{e.preventDefault(); $('rt').value=a.dataset.t; $('rw').value=a.dataset.w; lat=lon=null;});
+$('loc').onclick=()=>{ if(!navigator.geolocation){$('rmsg').textContent='Location not available here.';return;}
+  $('rmsg').textContent='Getting your location…';
+  navigator.geolocation.getCurrentPosition(p=>{lat=p.coords.latitude; lon=p.coords.longitude; $('rmsg').textContent=`📍 ${lat.toFixed(4)}, ${lon.toFixed(4)}`;},
+    ()=>{$('rmsg').textContent='Could not get your location. Type a landmark instead.';},{timeout:8000});};
+$('rp').onchange=()=>{ const f=$('rp').files[0]; img=null; if(!f) return;
+  const r=new FileReader(); r.onload=()=>{ const im=new Image(); im.onload=()=>{ const s=Math.min(1,1024/Math.max(im.width,im.height));
+    const c=document.createElement('canvas'); c.width=im.width*s|0; c.height=im.height*s|0; c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    img=c.toDataURL('image/jpeg',0.82); $('rmsg').textContent='📷 Photo ready'; }; im.src=r.result; }; r.readAsDataURL(f); };
+const md=t=>{const e=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  return e(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
+   .replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1">$1</a>').replace(/\n/g,'<br>');};
+$('rf').onsubmit=async e=>{ e.preventDefault(); const t0=Date.now(); $('rs').disabled=true; $('rmsg').textContent='CityPulse is working on it…';
+  try{ const r=await fetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text:$('rt').value,where:$('rw').value,lat,lon,image:img,client_id:cid})});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||j.detail||('Error '+r.status));
+    $('rout').style.display='block'; $('rout').innerHTML='<blockquote>'+md(j.text)+'</blockquote>';
+    $('rmsg').textContent=`Done in ${((Date.now()-t0)/1000).toFixed(1)} s`+(j.incident?` · ${j.incident}`:'');
+    if(j.incident) setTimeout(()=>location.reload(),6000);
+  }catch(err){ $('rmsg').textContent='⚠️ '+err.message; } finally{ $('rs').disabled=false; } };
+})();
+"""
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     s = store.stats()
@@ -146,8 +250,8 @@ def index():
                      ("Duplicate reports merged", s["merged"]), ("Recurring after fix", s["recurring"]))
     )
     return HEAD.format(title="CityPulse · Bengaluru civic issues map") + f"""
-<main><div class="tiles">{tiles}</div><div id="map"></div><div class="list" id="list"></div></main>
-<script>{MAP_JS}</script>""" + FOOT
+<main>{REPORT_FORM}<div class="tiles">{tiles}</div><div id="map"></div><div class="list" id="list"></div></main>
+<script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
 
 
 @app.get("/incident/{code}", response_class=HTMLResponse)

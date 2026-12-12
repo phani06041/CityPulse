@@ -228,3 +228,34 @@ def test_web(monkeypatch):
         assert page.status_code == 200 and "<script>" not in page.text.split("<main>")[1].split("</main>")[0]
         assert c.get("/").status_code == 200
         assert c.get("/incident/CP-9999").status_code == 404
+
+
+def test_web_report_form(monkeypatch):
+    """The browser form uses the same pipeline; 'where' is geocoded on its own."""
+    from fastapi.testclient import TestClient
+    import web
+
+    web._RATE.clear()
+    with TestClient(web.app) as c:
+        assert "Report an issue" in c.get("/").text
+        r = c.post("/api/report", json={"text": "Big pothole, bikes swerving", "where": "Marathahalli bridge",
+                                         "client_id": "browser1"})
+        j = r.json()
+        assert r.status_code == 200 and j["incident"] == "CP-1001" and not j["merged"]
+        assert "Marathahalli" in j["text"]
+        # Another browser, same spot → merged.
+        j2 = c.post("/api/report", json={"text": "pothole here too", "where": "Marathahalli bridge",
+                                          "client_id": "browser2"}).json()
+        assert j2["incident"] == "CP-1001" and j2["merged"]
+        # Coordinates from "Use my location" work without a typed place.
+        j3 = c.post("/api/report", json={"text": "garbage pile", "where": "", "lat": 12.9345, "lon": 77.6112,
+                                          "client_id": "browser1"}).json()
+        assert j3["incident"] == "CP-1002"
+        # Data-URL photos are never stored in the DB.
+        img = "data:image/jpeg;base64," + "A" * 100
+        c.post("/api/report", json={"text": "pothole", "where": "Marathahalli bridge", "image": img,
+                                     "client_id": "browser3"})
+        assert all(not (r["image_url"] or "").startswith("data:") for r in store.get_reports(1))
+        # Validation.
+        assert c.post("/api/report", json={"text": "pothole", "where": ""}).status_code == 400
+        assert c.post("/api/report", json={"text": "", "where": "Indiranagar"}).status_code == 400

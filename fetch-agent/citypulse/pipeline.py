@@ -157,10 +157,12 @@ def _show_incident(incident_id: int, started: float) -> dict:
 
 # ---------------- main report flow ----------------
 
-async def _report(text: str, image_url: str | None, sender: str, started: float) -> dict:
+async def _report(text: str, image_url: str | None, sender: str, started: float,
+                  where: str | None = None) -> dict:
     budget = config.PIPELINE_BUDGET
     cls_task = asyncio.create_task(classify(text, image_url))
-    geo_task = asyncio.create_task(geocode.geocode(text))
+    # A separate "where" (web form) is geocoded on its own: whole sentences confuse Nominatim.
+    geo_task = asyncio.create_task(geocode.geocode(f"at {where}" if where else text))
     done, pending = await asyncio.wait({cls_task, geo_task}, timeout=budget)
     for t in pending:
         t.cancel()
@@ -219,7 +221,9 @@ async def _report(text: str, image_url: str | None, sender: str, started: float)
         inc["id"] = store.create_incident(inc)
 
     if not already:
-        store.add_report(inc["id"], ts=now, text=text, image_url=image_url, severity=cls["severity"],
+        # Keep only real links: web uploads arrive as large data: URLs.
+        stored_url = image_url if image_url and image_url.startswith(("http://", "https://")) else None
+        store.add_report(inc["id"], ts=now, text=text, image_url=stored_url, severity=cls["severity"],
                          reporter_hash=rhash, classifier=cls.get("model") or "keywords")
 
     texts = [r["text"] or "" for r in store.get_reports(inc["id"])]
@@ -256,20 +260,20 @@ _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around
 
 
 async def run_specialist_task(user_text: str, *, image_url: str | None = None, sender: str = "",
-                              history: list | None = None) -> dict:
+                              history: list | None = None, where: str | None = None) -> dict:
     """Entry point used by the uAgent. Returns {"text", "model", "latency_ms", ...}."""
     started = time.perf_counter()
     text = clean_text(user_text)
     low = text.lower()
 
-    if low in ("", "help", "hi", "hello", "start", "?") and not image_url:
+    if low in ("", "help", "hi", "hello", "start", "?") and not image_url and not where:
         result = {"text": _HELP}
-    elif m := _STATUS_RE.match(text):
+    elif not where and (m := _STATUS_RE.match(text)):
         result = await _status_near(m.group(1).strip(" ?."), started)
     elif (cid := store.parse_code(text)) and len(text) < 20 and not image_url:
         result = _show_incident(cid, started)
     else:
-        result = await _report(text or "civic issue", image_url, sender, started)
+        result = await _report(text or "civic issue", image_url, sender, started, where=where)
 
     result.setdefault("model", "keyword-rules")
     result["latency_ms"] = int((time.perf_counter() - started) * 1000)
