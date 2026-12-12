@@ -472,8 +472,8 @@ def _complaint(inc, note=""):
 
 
 def _footer(cls, started):
-    return (f"`⚡ {AGENT_NAME} on Agentverse · classifier: {(cls or {}).get('model') or 'keyword-rules'} · "
-            f"{int((time.monotonic() - started) * 1000)} ms`")
+    return (f"_⚡ {AGENT_NAME} on Agentverse · classifier: {(cls or {}).get('model') or 'keyword-rules'} · "
+            f"{int((time.monotonic() - started) * 1000)} ms_")
 
 
 PRIORITY_BADGE = {"CRITICAL": "🟥", "HIGH": "🟧", "MEDIUM": "🟨", "LOW": "🟩"}
@@ -497,9 +497,125 @@ def _buttons(inc):
     links = (f"[🗺️ **Open live map**]({url}) · [📋 **Copy complaint**]({url}#c) · "
              f"[💬 **Share on WhatsApp**](https://wa.me/?text={quote(share)}) · "
              f"[𝕏 **Post**](https://x.com/intent/post?text={quote(share)})")
-    replies = (f"**Reply with:** `me too {c}` (add your report) · `filed {c} <ticket no>` (log your GBA "
-               f"complaint) · `fixed {c}` (it's repaired) · `status near <area>`")
+    replies = (f"**Tap a button below, or reply:** me too {c} (add your report) · filed {c} ticket-no "
+               f"(log your GBA complaint) · fixed {c} (it's repaired) · status near your area")
     return links + "\n\n" + replies
+
+
+# ---------- ASI:One Interactive Cards (real buttons) ----------
+# The reply text stays the full markdown card, so chats that can't draw cards still get everything.
+_CARD = {"value": None}
+
+
+def _set_card(card):
+    _CARD["value"] = card
+
+
+def _btn(label, selection=None, redirect=None, primary=False):
+    action = {}
+    if selection:
+        action["selection"] = selection
+    if redirect:
+        action["redirect"] = redirect
+    b = {"type": "button", "label": label, "action": action}
+    if primary:
+        b["primary"] = True
+    return b
+
+
+def card_metadata(card):
+    kind, payload = card
+    return {"card_protocol_version": "1", "requires_card_interaction": "true", "card_kind": kind,
+            "card_payload": json.dumps(payload, ensure_ascii=False), "preferred_drawer_width_px": "480"}
+
+
+def help_card():
+    base = _base_url()
+    return ("custom", {"root": {"type": "section", "title": "🏙️ CityPulse · report a civic issue",
+                                "subtitle": "Bengaluru · GBA", "children": [
+        {"type": "input", "name": "issue", "kind": "text", "label": "What and where?",
+         "placeholder": "Pothole near Marathahalli bridge, two-wheelers swerving", "multiline": True},
+        {"type": "group", "direction": "row", "gap": 2, "children": [
+            _btn("🕳️ Pothole", {"action": "report", "category": "pothole"}, primary=True),
+            _btn("🗑️ Garbage", {"action": "report", "category": "garbage"}),
+            _btn("💡 Streetlight", {"action": "report", "category": "streetlight"}),
+            _btn("🚰 Other issue", {"action": "report", "category": "other"})]},
+        {"type": "divider"},
+        {"type": "input", "name": "area", "kind": "text", "label": "See open issues near",
+         "placeholder": "Indiranagar"},
+        {"type": "group", "direction": "row", "gap": 2, "children": [
+            _btn("📡 Status near", {"action": "status"}),
+            _btn("🗺️ Live map", redirect=f"{base}/"),
+            _btn("📣 Report on web", redirect=f"{base}/#report")]},
+    ]}})
+
+
+def incident_card(inc):
+    c, base = code(inc["id"]), _base_url()
+    url = f"{base}/incident/{c}"
+    emoji, label = CATEGORY_LABEL[inc["category"]]
+    lvl, n = inc.get("priority_level") or "LOW", inc["report_count"]
+    share = (f"{label} at {inc.get('place') or 'Bengaluru'}: {n} report{'s' if n > 1 else ''} on CityPulse. "
+             f"Seen it too? Add yours: {url}")
+    return ("custom", {"root": {"type": "section", "title": f"{emoji} {label} · {c}",
+                                "subtitle": inc.get("place") or inc.get("address") or "Bengaluru", "children": [
+        {"type": "group", "direction": "row", "gap": 1, "children": [
+            {"type": "badge", "label": f"{PRIORITY_BADGE.get(lvl, '⬜')} {lvl}"},
+            {"type": "badge", "label": f"{n} report{'s' if n > 1 else ''}"},
+            {"type": "badge", "label": (inc.get("status") or "open").upper()}]},
+        {"type": "image", "src": _map_image(inc), "alt": f"Map of {c}"},
+        {"type": "text", "value": f"Route to: {inc.get('department') or route(inc['category'])}"},
+        {"type": "group", "direction": "row", "gap": 2, "children": [
+            _btn("🙋 Me too", {"action": "me_too", "code": c}, primary=True),
+            _btn("✅ It's fixed", {"action": "fixed", "code": c})]},
+        {"type": "input", "name": "ticket", "kind": "text", "label": "Filed it with GBA? Ticket number",
+         "placeholder": "e.g. 1234567"},
+        _btn("📨 I filed it", {"action": "filed", "code": c}),
+        {"type": "divider"},
+        {"type": "group", "direction": "row", "gap": 2, "children": [
+            _btn("🗺️ Open live map", redirect=url),
+            _btn("📋 Copy complaint", redirect=f"{url}#c"),
+            _btn("💬 WhatsApp", redirect=f"https://wa.me/?text={quote(share)}"),
+            _btn("𝕏 Post", redirect=f"https://x.com/intent/post?text={quote(share)}")]},
+    ]}})
+
+
+def _flatten(obj, out=None):
+    out = {} if out is None else out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, (dict, list)):
+                _flatten(v, out)
+            elif v not in (None, ""):
+                out.setdefault(str(k).lower(), str(v))
+    elif isinstance(obj, list):
+        for v in obj:
+            _flatten(v, out)
+    return out
+
+
+def card_click(text):
+    """A button tap sent by a direct @mention arrives as JSON: turn it into a plain command."""
+    t = (text or "").strip()
+    if not t.startswith("{"):
+        return None
+    try:
+        f = _flatten(json.loads(t))
+    except ValueError:
+        return None
+    act, c = f.get("action", "").lower(), f.get("code", "")
+    if act == "report":
+        cat = f.get("category", "")
+        words = {"pothole": "Pothole", "garbage": "Garbage", "streetlight": "Streetlight out"}.get(cat, "")
+        issue = f.get("issue", "").strip()
+        if not issue:
+            return ("ASK", cat)
+        return f"{words} {issue}".strip() if words and cat not in issue.lower() else issue
+    if act == "status":
+        return f"status near {f['area']}" if f.get("area") else ("ASK", "status")
+    if act in ("me_too", "fixed", "filed") and c:
+        return f"{act.replace('_', ' ')} {c} {f.get('ticket', '') if act == 'filed' else ''}".strip()
+    return None
 
 
 def _card(inc, merged, already, reasons, now, footer, view=False):
@@ -519,7 +635,7 @@ def _card(inc, merged, already, reasons, now, footer, view=False):
     parts = [
         f"### 🏙️ CityPulse · Incident #{code(inc['id'])}",
         f"{emoji} **{label}** · {PRIORITY_BADGE.get(lvl, '⬜')} **{lvl} priority** · "
-        f"severity `{_sev_bar(inc['severity'])}` {inc['severity']}/5",
+        f"severity {_sev_bar(inc['severity'])} {inc['severity']}/5",
         f"- 📍 **Where:** {where}\n- 👥 **Reports:** {crowd}\n- 🏢 **Route to:** {inc['department']}\n"
         f"- 📊 **Why {lvl}:** {', '.join(reasons)}",
         f"![Map of {code(inc['id'])}]({_map_image(inc)})",
@@ -528,6 +644,7 @@ def _card(inc, merged, already, reasons, now, footer, view=False):
         "_CityPulse prepares the complaint for you to file with GBA. It is not an official GBA service._",
         footer,
     ]
+    _set_card(incident_card(inc))
     return "\n\n".join(parts)
 
 
@@ -537,11 +654,12 @@ HELP = (f"### 🏙️ {AGENT_NAME} · Bengaluru's civic issue agent\n\n"
         "📸 **Send a photo + one line** and in seconds you get the issue type, the exact spot, "
         "how many others reported it, the right department and a ready-to-file complaint.\n\n"
         "**Try:**\n\n"
-        "- `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
-        "- `Garbage dumped opposite Forum Mall, Koramangala`\n"
-        "- `Streetlight out at 12.9352, 77.6245`\n\n"
-        "**Also:** `status near Indiranagar` (open issues within 2 km) · `CP-1001` (one incident) · "
-        "`me too CP-1001` · `filed CP-1001 <ticket>` · `fixed CP-1001`\n\n")
+        "- _Pothole near Marathahalli bridge, two-wheelers swerving_\n"
+        "- _Garbage dumped opposite Forum Mall, Koramangala_\n"
+        "- _Streetlight out at 12.9352, 77.6245_\n\n"
+        "**Also:** status near Indiranagar (open issues within 2 km) · CP-1001 (one incident) · "
+        "me too CP-1001 · filed CP-1001 ticket-no · fixed CP-1001\n\n"
+        "👇 **Or use the buttons:** type what and where, then tap the issue type.\n\n")
 _MENTION_RE = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
 _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
 
@@ -587,8 +705,8 @@ def report(text, image_url, sender, started):
     emoji, label = CATEGORY_LABEL[cls["category"]]
     if not geo["ok"]:
         return (f"🏙️ **{AGENT_NAME}**\n\nI understood: {emoji} {label}, but I couldn't pin “{geo['place'] or 'that place'}” "
-                "on the map.\n\nReply with a landmark and area, like `near Forum Mall, Koramangala`, "
-                "or paste coordinates like `12.9352, 77.6245`.\n\n" + _footer(cls, started))
+                "on the map.\n\nReply with a landmark and area, like _near Forum Mall, Koramangala_, "
+                "or paste coordinates like _12.9352, 77.6245_.\n\n" + _footer(cls, started))
     if cls["category"] == "other" and cls.get("source") == "vision" and not cls.get("is_civic_issue", True):
         return (f"🏙️ **{AGENT_NAME}**\n\nThis photo doesn't look like a civic issue to me. Send a photo of the pothole, "
                 "garbage, broken light or drain, with one line on where it is.\n\n" + _footer(cls, started))
@@ -680,7 +798,7 @@ def action(kind, iid, rest, sender, started):
           iid, now, "filed", ticket, rhash)
         n = q("SELECT COUNT(*) AS n FROM events WHERE incident_id=? AND kind='filed'", iid)[0]["n"]
         msg = (f"📨 Logged: complaint for {c} filed with GBA{f' (ticket **{ticket}**)' if ticket else ''}. "
-               f"{n} filing{'s' if n > 1 else ''} recorded. When it's repaired, reply `fixed {c}`.")
+               f"{n} filing{'s' if n > 1 else ''} recorded. When it's repaired, tap It's fixed or reply fixed {c}.")
     else:  # fixed
         claims = {r["reporter_hash"] for r in q(
             "SELECT reporter_hash FROM events WHERE incident_id=? AND kind='fixed'", iid)}
@@ -698,15 +816,29 @@ def action(kind, iid, rest, sender, started):
             msg = f"✅ {c} is already marked fixed."
         else:
             msg = f"👍 Noted. {c} closes once one more person (or an original reporter) confirms it's fixed."
-    return (f"### 🏙️ CityPulse · {c}\n\n{msg}\n\n[🗺️ **Open live map**]({url})\n\n"
-            f"{_footer(None, started)}")
+    _set_card(incident_card(inc))
+    return (f"### 🏙️ CityPulse · {c}\n\n{msg}\n\n![Map of {c}]({_map_image(inc)})\n\n"
+            f"[🗺️ **Open live map**]({url})\n\n{_footer(None, started)}")
 
 
 def run_task(user_text, image_url=None, sender=""):
     started = time.monotonic()
+    _set_card(None)
     text = _MENTION_RE.sub("", user_text or "").strip()
+    click = card_click(text)
+    if isinstance(click, tuple):
+        _set_card(help_card())
+        if click[1] == "status":
+            return f"🏙️ **{AGENT_NAME}**\n\nType an area in the box (like Indiranagar), then tap Status near."
+        what = {"pothole": "the pothole", "garbage": "the garbage", "streetlight": "the broken light"}.get(
+            click[1], "the issue")
+        return (f"🏙️ **{AGENT_NAME}**\n\nWhere is {what}? Type a landmark and area in the box "
+                "(or attach a photo), then tap the button again.")
+    if click:
+        text = click
     low = text.lower()
-    if low in ("", "help", "hi", "hello", "start", "?") and not image_url:
+    if low in ("", "help", "hi", "hello", "start", "?", "menu") and not image_url:
+        _set_card(help_card())
         return HELP + f"[🗺️ **Open the live map**]({_base_url()}/) · [📣 **Report on the web**]({_base_url()}/#report)"
     if not _secret("TURSO_DATABASE_URL"):
         return f"🏙️ **{AGENT_NAME}**\n\nThis agent isn't configured yet (missing database secret)."
@@ -718,6 +850,14 @@ def run_task(user_text, image_url=None, sender=""):
     if a and not image_url:
         kind = a.group(1).lower().replace("repaired", "fixed").replace("done", "fixed")
         return action(kind, int(a.group(2)), a.group(3).strip(), sender, started)
+    # A tap routed through ASI:One's planner arrives as a sentence, e.g. "User selected Me too for CP-1001".
+    nl = re.search(r"CP-?(\d+)", text, re.I)
+    if nl and not image_url and len(text) < 240:
+        k = re.search(r"\b(me[ _]?too|fixed|filed)\b", text, re.I)
+        if k:
+            kind = k.group(1).lower().replace("_", " ").replace("metoo", "me too")
+            tk = re.search(r"ticket\W*(?:number|no\.?)?\W*([\w\-/#]{3,40})", text, re.I)
+            return action(kind, int(nl.group(1)), tk.group(1) if tk and kind == "filed" else "", sender, started)
     cm = re.search(r"CP-?(\d+)", text, re.I)
     if cm and len(text) < 20 and not image_url:
         return show_incident(int(cm.group(1)), started)
@@ -783,8 +923,15 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     except Exception as exc:
         ctx.logger.error(f"CityPulse failed: {type(exc).__name__}: {exc}")
         reply = f"🏙️ **{AGENT_NAME}**\n\nSomething went wrong on my side ({type(exc).__name__}). Please try again."
-    await ctx.send(sender, ChatMessage(timestamp=_now(), msg_id=uuid4(), content=[
-        TextContent(type="text", text=reply), EndSessionContent(type="end-session")]))
+    content = [TextContent(type="text", text=reply)]
+    card, _CARD["value"] = _CARD["value"], None
+    if card:
+        try:
+            content.append(MetadataContent(type="metadata", metadata=card_metadata(card)))
+        except Exception as exc:  # a bad card must never lose the text reply
+            ctx.logger.warning(f"card skipped: {exc}")
+    content.append(EndSessionContent(type="end-session"))
+    await ctx.send(sender, ChatMessage(timestamp=_now(), msg_id=uuid4(), content=content))
 
 
 @chat_proto.on_message(ChatAcknowledgement)

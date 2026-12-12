@@ -1,6 +1,7 @@
 """The single-file Agentverse agent, run against a stand-in Turso HTTP API (sqlite) and fake Nominatim."""
 
 from __future__ import annotations
+import json
 
 import asyncio
 import sqlite3
@@ -126,7 +127,15 @@ def test_chat_handler_end_to_end(hosted):
                       content=[TextContent(type="text", text="Garbage dumped near Marathahalli bridge")])
     asyncio.run(hosted["on_chat"](Ctx(), "agent1qjudge", msg))
     assert type(sent[0]).__name__ == "ChatAcknowledgement"
-    assert "Garbage" in sent[-1].content[0].text and sent[-1].content[1].type == "end-session"
+    reply = sent[-1].content
+    assert "Garbage" in reply[0].text and reply[-1].type == "end-session"
+    meta = reply[1].metadata
+    assert meta["card_protocol_version"] == "1" and meta["card_kind"] == "custom"
+    payload = json.loads(meta["card_payload"])
+    assert len(meta["card_payload"]) < 64_000
+    flat = json.dumps(payload, ensure_ascii=False)
+    assert '"me_too"' in flat and '"fixed"' in flat and "/map/CP-1001.png" in flat
+
 
 
 def test_same_ids_and_rows_as_render_backend(hosted, tmp_path, monkeypatch):
@@ -147,14 +156,14 @@ def test_card_has_map_picture_and_buttons(hosted):
     t = hosted["run_task"]("Pothole near Marathahalli bridge", None, "agent1qa")
     assert "![Map of CP-1001](https://citypulse.test/map/CP-1001.png?v=" in t
     assert "[🗺️ **Open live map**](https://citypulse.test/incident/CP-1001)" in t
-    assert "`▰▰▰▱▱` 3/5" in t or "`▰▰▰▰▱` 4/5" in t
+    assert "▰▰▰▱▱ 3/5" in t or "▰▰▰▰▱ 4/5" in t
     assert "### 🏙️ CityPulse · Incident #CP-1001" in t
 
 
 def test_action_commands_and_recurring(hosted):
     run = hosted["run_task"]
     t = run("Pothole near Marathahalli bridge", None, "alice")
-    assert "wa.me/?text=" in t and "x.com/intent/post?text=" in t and "`me too CP-1001`" in t
+    assert "wa.me/?text=" in t and "x.com/intent/post?text=" in t and "me too CP-1001" in t and "`" not in t
     # me too
     t = run("me too CP-1001", None, "bob")
     assert "You're report #2" in t
@@ -173,3 +182,31 @@ def test_action_commands_and_recurring(hosted):
     inc = hosted["q"]("SELECT status, recurring_count FROM incidents WHERE id=1001")[0]
     assert inc == {"status": "open", "recurring_count": 1}
     assert "No incident CP-9999" in run("me too CP-9999", None, "x")
+
+
+def _depth(el):
+    kids = el.get("children") or []
+    return 1 + max((_depth(k) for k in kids), default=0)
+
+
+def test_buttons_drive_the_same_commands(hosted):
+    run = hosted["run_task"]
+    assert "Send a photo" in run("hi") and hosted["_CARD"]["value"][0] == "custom"
+    assert _depth(hosted["help_card"]()[1]["root"]) <= 8
+    # Tap with empty box: ask where.
+    t = run(json.dumps({"action": "report", "category": "pothole"}), None, "alice")
+    assert "Where is the pothole" in t
+    # Tap with text typed (direct @mention gives JSON with input values).
+    t = run(json.dumps({"selection": {"action": "report", "category": "pothole"},
+                        "inputs": {"issue": "near Marathahalli bridge"}}), None, "alice")
+    assert "Incident #CP-1001" in t and "Pothole" in t
+    assert _depth(hosted["_CARD"]["value"][1]["root"]) <= 8
+    t = run(json.dumps({"action": "me_too", "code": "CP-1001"}), None, "bob")
+    assert "report #2" in t and "![Map of CP-1001]" in t and "Open live map" in t
+    t = run(json.dumps({"action": "filed", "code": "CP-1001", "ticket": "BLR-998"}), None, "bob")
+    assert "BLR-998" in t
+    # Planner-routed tap arrives as a sentence.
+    t = run("The user selected It's fixed for incident CP-1001", None, "alice")
+    assert "marked fixed" in t
+    t = run(json.dumps({"action": "status", "area": "Marathahalli bridge"}), None, "carol")
+    assert "Open issues within 2 km" in t
