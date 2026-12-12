@@ -113,9 +113,9 @@ footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
 </style></head><body>
 <header><h1>🏙️ <a href="/" style="color:inherit;text-decoration:none">CityPulse</a></h1>
 <p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p>
-<a href="https://asi1.ai/ai/citypulse-blr" target="_blank" rel="noopener" style="margin-left:auto;background:#111;color:#fff;padding:7px 14px;border-radius:8px;text-decoration:none;font-weight:600">💬 Raise a complaint on ASI:One</a></header>"""
+<a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener" style="margin-left:auto;background:#111;color:#fff;padding:7px 14px;border-radius:8px;text-decoration:none;font-weight:600">💬 Raise a complaint on ASI:One</a></header>"""
 
-FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-blr">@citypulse-blr on ASI:One</a>.
+FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-bengaluru">@citypulse-bengaluru on ASI:One</a>.
 Map data © OpenStreetMap contributors. Items marked <span class="pill demo">demo</span> are sample data.</footer></body></html>"""
 
 MAP_JS = """
@@ -269,7 +269,7 @@ REPORT_FORM = """
 <div class="card" id="report">
   <h2 style="margin:0 0 4px">📣 Report an issue</h2>
   <p class="mut" style="margin:0 0 10px">Pothole, garbage or a broken streetlight in Bengaluru? Same agent as
-  <a href="https://asi1.ai/ai/citypulse-blr" target="_blank" rel="noopener">@citypulse-blr on ASI:One</a>. Reports of the same problem get merged.</p>
+  <a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener">@citypulse-bengaluru on ASI:One</a>. Reports of the same problem get merged.</p>
   <form id="rf">
     <textarea id="rt" rows="2" maxlength="500" placeholder="What's wrong? e.g. Big pothole, two-wheelers swerving" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"></textarea>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
@@ -306,9 +306,9 @@ $('loc').onclick=()=>{ if(!navigator.geolocation){$('rmsg').textContent='Locatio
 $('rw').oninput=()=>{ lat=lon=null; };
 $('asi').onclick=async()=>{
   const t=$('rt').value.trim()||'Pothole, two-wheelers swerving', w=$('rw').value.trim();
-  const msg='@citypulse-blr '+t+(w?' at '+w:'');
+  const msg='@citypulse-bengaluru '+t+(w?' at '+w:'');
   let copied=false; try{ await navigator.clipboard.writeText(msg); copied=true; }catch(e){}
-  window.open('https://asi1.ai/ai/citypulse-blr','_blank','noopener');
+  window.open('https://asi1.ai/ai/citypulse-bengaluru','_blank','noopener');
   $('rmsg').textContent=copied?'📋 Copied! Paste it into the ASI:One chat and send (attach a photo there if you have one).'
                               :'Opened ASI:One. Type: '+msg;
 };
