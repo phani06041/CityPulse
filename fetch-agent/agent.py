@@ -64,13 +64,13 @@ async def handle_user_query(user_text: str, *, image_url: str | None = None, sen
     except asyncio.TimeoutError:
         ms = int((time.perf_counter() - started) * 1000)
         LOGGER.warning("SLA timeout after %d ms", ms)
-        return (f"🏙️ **{pipeline.AGENT_NAME}**\nThe map lookup took too long, so I stopped instead of making "
-                f"you wait. Please send the report again in a few seconds.\n`status: fallback_timeout | latency: {ms} ms`")
+        return (f"🏙️ **{pipeline.AGENT_NAME}**\n\nThe map lookup took too long, so I stopped instead of making "
+                f"you wait. Please send the report again in a few seconds.\n\n`status: fallback_timeout | latency: {ms} ms`")
     except Exception as exc:
         ms = int((time.perf_counter() - started) * 1000)
         LOGGER.exception("pipeline failed")
-        return (f"🏙️ **{pipeline.AGENT_NAME}**\nSomething went wrong on my side ({type(exc).__name__}). "
-                f"Please try again.\n`status: fallback_error | latency: {ms} ms`")
+        return (f"🏙️ **{pipeline.AGENT_NAME}**\n\nSomething went wrong on my side ({type(exc).__name__}). "
+                f"Please try again.\n\n`status: fallback_error | latency: {ms} ms`")
 
 
 # ---------------- attachments ----------------

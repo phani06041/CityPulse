@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 try:
@@ -30,17 +31,23 @@ TURSO_AUTH_TOKEN = os.getenv("TURSO_AUTH_TOKEN", "").strip()
 DB_PATH = os.getenv("CITYPULSE_DB", str(ROOT / "data" / "citypulse.db"))
 # GBA ward boundaries. KML or GeoJSON, both work. See README "Ward boundaries".
 WARDS_PATH = os.getenv("CITYPULSE_WARDS", str(ROOT / "data" / "wards.kml"))
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+def _base_url(raw: str) -> str:
+    """Guard against pasted-twice values like 'https://a.comhttps://b.com/'. Keeps the last URL."""
+    urls = re.findall(r"https?://[^\s\"']+?(?=https?://|$|\s)", (raw or "").strip())
+    url = urls[-1] if urls else "http://localhost:8000"
+    return url.rstrip("/")
 
-# Nebius Token Factory (OpenAI-compatible).
-NEBIUS_API_KEY = os.getenv("NEBIUS_API_KEY", "").strip()
-NEBIUS_BASE_URL = os.getenv("NEBIUS_BASE_URL", "https://api.tokenfactory.nebius.com/v1").rstrip("/")
-# GUESS: check the Token Factory catalog for the current vision model id before Day 1 demo.
-NEBIUS_VISION_MODEL = os.getenv("NEBIUS_VISION_MODEL", "Qwen/Qwen2.5-VL-72B-Instruct").strip()
-# Used only when there is no photo and keywords can't tell the category.
-NEBIUS_TEXT_MODEL = os.getenv("NEBIUS_TEXT_MODEL", os.getenv("NEBIUS_MODEL_ID", "")).strip()
 
-VISION_TIMEOUT = _f("LLM_TIMEOUT_SECONDS", 12.0)
+PUBLIC_BASE_URL = _base_url(os.getenv("PUBLIC_BASE_URL", ""))
+
+# Google Gemini free tier (key from aistudio.google.com). Blank = keyword rules only.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+# GUESS: fast free-tier vision model as of Dec 2026; switch with GEMINI_MODEL if it changes.
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+MAX_IMAGE_BYTES = 6 * 1024 * 1024
+
+VISION_TIMEOUT = _f("GEMINI_TIMEOUT_SECONDS", 10.0)  # image download + Gemini, total
 GEOCODE_TIMEOUT = _f("GEOCODE_TIMEOUT_SECONDS", 8.0)
 PIPELINE_BUDGET = _f("CITYPULSE_BUDGET_SECONDS", 13.0)  # must stay under AGENT_SLA_SECONDS
 

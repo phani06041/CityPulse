@@ -9,8 +9,9 @@ CityPulse is a citizen-side layer: it prepares complaints, it does not file them
 ## How a report flows (`citypulse/pipeline.py`)
 
 1. **In parallel** (budget 13 s, under the 15 s SLA):
-   - **Vision**, `classify.py`: open VLM on Nebius Token Factory returns category, severity 1 to 5, one-line description.
-     12 s timeout. No key, no photo, or a failure falls back to keyword rules on the text.
+   - **Vision**, `classify.py`: Google Gemini (free tier, `GEMINI_API_KEY`) reads the photo and returns category,
+     severity 1 to 5 and a one-line description. 10 s cap including the image download. No key, quota hit,
+     timeout or bad JSON falls back to keyword rules. The card footer says which one ran.
    - **Geocode**, `geocode.py`: pulls the place out of the sentence, asks OpenStreetMap Nominatim, Bengaluru box only,
      1 request/s, results cached in SQLite. Coordinates in the text (`12.9352, 77.6245`) skip the lookup.
 2. **Ward**, `wards.py`: point-in-polygon over the GBA ward map (KML or GeoJSON). No ward file yet means the OSM locality is used.
@@ -68,7 +69,7 @@ If `name`, `number` or `corporation` look wrong, adjust the key guesses in `ward
 
 ## Guesses to check
 
-- `NEBIUS_VISION_MODEL` default `Qwen/Qwen2.5-VL-72B-Instruct`: confirm the id in the Token Factory catalog.
+- `GEMINI_MODEL` default `gemini-3.5-flash-lite` (free tier, Dec 2026): change the env var if Google renames it.
 - Photo attachments: the agent uses the attachment's http(s) URL, as in Fetch's image-analysis example. The
   Agentverse storage download in `agent.py` is a fallback written from older examples and is untested.
 - Department names under GBA in `priority.DEPARTMENTS`.

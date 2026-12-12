@@ -25,8 +25,6 @@ services:
         value: "15"
       - key: LLM_TIMEOUT_SECONDS
         value: "12"
-      - key: NEBIUS_BASE_URL
-        value: https://api.tokenfactory.nebius.com/v1
       - key: CITYPULSE_DB
         value: data/citypulse.db
       - key: CITYPULSE_WARDS
@@ -34,11 +32,7 @@ services:
       # Secrets and per-deploy values: Render asks for these on first deploy.
       - key: AGENT_SEED
         sync: false
-      - key: NEBIUS_API_KEY
-        sync: false
-      - key: NEBIUS_MODEL_ID
-        sync: false
-      - key: NEBIUS_VISION_MODEL
+      - key: GEMINI_API_KEY
         sync: false
       - key: PUBLIC_BASE_URL
         sync: false

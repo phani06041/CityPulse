@@ -10,7 +10,7 @@ Built for Merry Shipmas 2026, starting from [nerdconf/shipmas-starter](https://g
 
 ```bash
 cd fetch-agent
-cp .env.example .env   # set AGENT_SEED, NEBIUS_API_KEY, NEBIUS_MODEL_ID
+cp .env.example .env   # set AGENT_SEED, optional GEMINI_API_KEY
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python3 agent.py

@@ -1,4 +1,4 @@
-"""Offline tests: Nominatim and Nebius are mocked, wards come from a tiny synthetic file."""
+"""Offline tests: Nominatim and Gemini are mocked, wards come from a tiny synthetic file."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ PLACES = {
 @pytest.fixture(autouse=True)
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "t.db"))
-    monkeypatch.setattr(config, "NEBIUS_API_KEY", "")
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
     monkeypatch.setattr(config, "PUBLIC_BASE_URL", "https://citypulse.test")
     store.reset_for_tests()
     calls = []
@@ -133,28 +133,71 @@ def test_priority_explainable():
 
 
 def test_vision_result_used(monkeypatch):
-    monkeypatch.setattr(config, "NEBIUS_API_KEY", "k")
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "k")
+    seen = {}
 
-    async def fake_chat(model, content, timeout):
-        assert content[1]["image_url"]["url"] == "https://img.test/p.jpg"
-        return '```json\n{"category":"garbage","severity":5,"short_description":"Large garbage heap blocking footpath","is_civic_issue":true}\n```'
+    async def fake_gemini(prompt, image_url):
+        seen["url"] = image_url
+        return '{"category":"garbage","severity":5,"short_description":"Large garbage heap blocking footpath","is_civic_issue":true}'
 
-    monkeypatch.setattr(classify, "_chat", fake_chat)
+    monkeypatch.setattr(classify, "_gemini", fake_gemini)
     r = run("near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
+    assert seen["url"] == "https://img.test/p.jpg"
     assert "Garbage" in r["text"] and "Severity 5/5" in r["text"]
     assert "Large garbage heap" in r["text"]
-    assert r["model"] == config.NEBIUS_VISION_MODEL
+    assert "classifier: gemini-flash" in r["text"]
 
 
-def test_vision_timeout_falls_back(monkeypatch):
-    monkeypatch.setattr(config, "NEBIUS_API_KEY", "k")
+def test_gemini_failure_falls_back(monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "k")
 
     async def boom(*a, **k):
-        raise TimeoutError()
+        raise RuntimeError("429 quota")
 
-    monkeypatch.setattr(classify, "_chat", boom)
+    monkeypatch.setattr(classify, "_gemini", boom)
     r = run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
-    assert "Pothole" in r["text"] and "keyword-rules" in r["text"]
+    assert "Pothole" in r["text"] and "classifier: keyword-rules" in r["text"]
+
+
+def test_gemini_timeout_falls_back_fast(monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "k")
+    monkeypatch.setattr(config, "VISION_TIMEOUT", 0.2)
+
+    async def slow(*a, **k):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(classify, "_gemini", slow)
+    t = time.perf_counter()
+    r = run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
+    assert time.perf_counter() - t < 2 and "keyword-rules" in r["text"]
+
+
+def test_no_key_never_calls_gemini(monkeypatch):
+    async def never(*a, **k):
+        raise AssertionError("called")
+
+    monkeypatch.setattr(classify, "_gemini", never)
+    assert "keyword-rules" in run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg")["text"]
+
+
+def test_data_url_image_part():
+    part = asyncio.run(classify._image_part("data:image/png;base64,AAAA", None))
+    assert part == {"inline_data": {"mime_type": "image/png", "data": "AAAA"}}
+
+
+def test_mention_stripped_and_card_spacing():
+    r = run("@citypulse-blr Pothole near Marathahalli bridge, two-wheelers swerving", sender="a")
+    assert "@citypulse" not in r["text"]
+    assert "@citypulse" not in store.get_incident(1001)["complaint"]
+    assert store.get_reports(1001)[0]["text"].startswith("Pothole")
+    assert "\n\n🏢 Route to:" in r["text"] and "\n\n📍" in r["text"]
+    assert "Send a photo" in run("@citypulse-blr help")["text"]
+
+
+def test_public_base_url_guard():
+    assert config._base_url("https://citypulse.onrender.comhttps://citypulse-hk4q.onrender.com/") == \
+        "https://citypulse-hk4q.onrender.com"
+    assert config._base_url("") == "http://localhost:8000"
 
 
 def test_kml_wards(tmp_path):

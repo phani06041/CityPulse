@@ -1,7 +1,9 @@
-"""Issue classification: Nebius open VLM on the photo, keyword fallback on the text."""
+"""Issue classification: Gemini (free tier) on the photo, keyword fallback on the text."""
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import logging
 import re
@@ -53,7 +55,7 @@ def keyword_classify(text: str) -> dict:
     return {
         "category": category,
         "severity": severity,
-        "short_description": _clean_sentence(text),
+        "short_description": "",  # the complaint quotes the citizen's note instead
         "source": "keywords",
         "model": None,
     }
@@ -93,51 +95,62 @@ def _normalise(raw: dict, fallback: dict, source: str, model: str) -> dict:
     }
 
 
-async def _chat(model: str, content, timeout: float) -> str:
-    async with httpx.AsyncClient(timeout=timeout) as client:
+async def _image_part(image_url: str, client: httpx.AsyncClient) -> dict:
+    """Gemini wants the bytes inline: decode a data: URL or download an http(s) URL."""
+    if image_url.startswith("data:"):
+        head, _, data = image_url.partition(",")
+        mime = head[5:].split(";")[0] or "image/jpeg"
+        return {"inline_data": {"mime_type": mime, "data": data}}
+    r = await client.get(image_url, follow_redirects=True)
+    r.raise_for_status()
+    if len(r.content) > config.MAX_IMAGE_BYTES:
+        raise ValueError("image too large")
+    mime = r.headers.get("content-type", "image/jpeg").split(";")[0]
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    return {"inline_data": {"mime_type": mime, "data": base64.b64encode(r.content).decode()}}
+
+
+async def _gemini(prompt: str, image_url: str | None) -> str:
+    async with httpx.AsyncClient(timeout=config.VISION_TIMEOUT) as client:
+        parts: list[dict] = [{"text": prompt}]
+        if image_url:
+            parts.append(await _image_part(image_url, client))
         r = await client.post(
-            f"{config.NEBIUS_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {config.NEBIUS_API_KEY}"},
+            config.GEMINI_URL.format(model=config.GEMINI_MODEL),
+            headers={"x-goog-api-key": config.GEMINI_API_KEY},
             json={
-                "model": model,
-                "messages": [{"role": "user", "content": content}],
-                "temperature": 0,
-                "max_tokens": 160,
+                "contents": [{"role": "user", "parts": parts}],
+                "generationConfig": {"temperature": 0, "maxOutputTokens": 256,
+                                     "responseMimeType": "application/json"},
             },
         )
         r.raise_for_status()
         data = r.json()
-    return ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    cand = (data.get("candidates") or [{}])[0]
+    return "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
 
 
 async def classify(text: str, image_url: str | None = None) -> dict:
     """Return {category, severity, short_description, source, model, latency_ms}.
 
-    Never raises: any model problem falls back to keywords.
+    Never raises: no key, timeout, quota (429) or bad JSON all fall back to keywords.
     """
     started = time.perf_counter()
     fallback = keyword_classify(text)
     result = fallback
 
-    if config.NEBIUS_API_KEY and image_url and config.NEBIUS_VISION_MODEL:
+    use_gemini = config.GEMINI_API_KEY and (image_url or fallback["category"] == "other")
+    if use_gemini:
+        prompt = VISION_PROMPT if image_url else VISION_PROMPT.replace("citizen photo", "citizen message")
+        timeout = config.VISION_TIMEOUT if image_url else min(6.0, config.VISION_TIMEOUT)
         try:
-            content = [
-                {"type": "text", "text": VISION_PROMPT + (text or "(none)")},
-                {"type": "image_url", "image_url": {"url": image_url}},
-            ]
-            raw = _parse_json(await _chat(config.NEBIUS_VISION_MODEL, content, config.VISION_TIMEOUT))
+            raw = _parse_json(await asyncio.wait_for(_gemini(prompt + (text or "(none)"), image_url), timeout))
             if raw:
-                result = _normalise(raw, fallback, "vision", config.NEBIUS_VISION_MODEL)
-        except Exception as exc:  # timeout, HTTP error, bad JSON
-            LOG.warning("vision failed, using keywords: %s: %s", type(exc).__name__, exc)
-    elif config.NEBIUS_API_KEY and config.NEBIUS_TEXT_MODEL and fallback["category"] == "other":
-        try:
-            raw = _parse_json(await _chat(config.NEBIUS_TEXT_MODEL, VISION_PROMPT.replace(
-                "citizen photo", "citizen message") + text, min(6.0, config.VISION_TIMEOUT)))
-            if raw:
-                result = _normalise(raw, fallback, "text-llm", config.NEBIUS_TEXT_MODEL)
-        except Exception as exc:
-            LOG.warning("text classify failed, using keywords: %s: %s", type(exc).__name__, exc)
+                result = _normalise(raw, fallback, "vision" if image_url else "text-llm",
+                                    f"gemini-flash ({config.GEMINI_MODEL})")
+        except Exception as exc:  # timeout, HTTP error (429 quota), bad JSON
+            LOG.warning("gemini failed, using keywords: %s: %s", type(exc).__name__, str(exc)[:200])
 
     result["latency_ms"] = int((time.perf_counter() - started) * 1000)
     return result

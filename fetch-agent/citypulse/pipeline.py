@@ -34,11 +34,11 @@ _RISK = {
 
 _HELP = (
     f"🏙️ **{AGENT_NAME}** · Bengaluru civic issue agent\n\n"
-    "Send a photo and one line, like:\n"
-    "• `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
-    "• `Garbage dumped opposite Forum Mall, Koramangala`\n"
-    "• `Streetlight out at 12.9352, 77.6245`\n\n"
-    "Other commands: `status near Indiranagar` · `CP-1024` to see one incident.\n"
+    "Send a photo and one line, like:\n\n"
+    "- `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
+    "- `Garbage dumped opposite Forum Mall, Koramangala`\n"
+    "- `Streetlight out at 12.9352, 77.6245`\n\n"
+    "Other commands: `status near Indiranagar` · `CP-1024` to see one incident.\n\n"
     f"🗺️ Live map: {config.PUBLIC_BASE_URL}/"
 )
 
@@ -66,7 +66,7 @@ def _ward_label(inc: dict) -> str:
     return ""
 
 
-def _complaint(inc: dict, now: float) -> str:
+def _complaint(inc: dict, now: float, note: str = "") -> str:
     cat = inc["category"]
     where = inc.get("place") or "the reported location"
     road = inc.get("address") or ""
@@ -76,7 +76,10 @@ def _complaint(inc: dict, now: float) -> str:
     who = "1 citizen" if n == 1 else f"{n} citizens"
     urgent = "urgent " if inc.get("priority_level") in ("HIGH", "CRITICAL") else ""
     desc = (inc.get("short_description") or priority.CATEGORY_LABEL[cat][1]).rstrip(".")
-    return (f"{desc} at {loc}. Reported by {who} since {_date(inc['first_seen'])} "
+    note = re.sub(r"\bat\s+(?=1[23]\.\d)", "", note or "")
+    note = re.sub(r"\s+", " ", geocode._COORD_RE.sub("", note)).strip(" ,.")
+    quoted = f" Citizen's note: “{note[:160]}”." if note and not inc.get("short_description") else ""
+    return (f"{desc} at {loc}.{quoted} Reported by {who} since {_date(inc['first_seen'])} "
             f"(lat {inc['lat']:.5f}, lon {inc['lon']:.5f}). {_RISK[cat]} "
             f"Request {urgent}{_ACTIONS[cat]}. Ref: {store.code(inc['id'])}.")
 
@@ -102,14 +105,13 @@ def _card(inc: dict, *, merged: bool, already: bool, reasons: list[str], now: fl
         lines.append("👥 First report here · others who report it will be merged into this incident")
     lines.append(f"🏢 Route to: {inc['department']}")
     lines.append(f"📊 Why {inc['priority_level']}: {', '.join(reasons)}")
-    lines.append("📝 Ready-to-file complaint:")
-    lines.append(f"> {inc['complaint']}")
+    lines.append(f"📝 Ready-to-file complaint:\n> {inc['complaint']}")
     lines.append(f"🗺️ Live map: {_incident_url(inc['id'])}")
-    lines.append("")
     lines.append("_CityPulse prepares the complaint. File it on the GBA grievance channel; "
                  "it is not an official GBA service._")
     lines.append(footer)
-    return "\n".join(lines)
+    # ASI:One collapses single newlines into one paragraph, so separate every line.
+    return "\n\n".join(lines)
 
 
 def _footer(cls: dict | None, started: float) -> str:
@@ -123,7 +125,7 @@ def _footer(cls: dict | None, started: float) -> str:
 async def _status_near(place_text: str, started: float) -> dict:
     geo = await geocode.geocode(f"near {place_text}")
     if not geo["ok"]:
-        return {"text": f"🏙️ **{AGENT_NAME}**\nI couldn't find “{place_text}” in Bengaluru. "
+        return {"text": f"🏙️ **{AGENT_NAME}**\n\nI couldn't find “{place_text}” in Bengaluru. "
                         "Try a well-known area or landmark."}
     rows = store.nearby_open(geo["lat"], geo["lon"], radius_m=2000, limit=5)
     head = f"🏙️ **{AGENT_NAME} · Open issues within 2 km of {place_text.title()}**"
@@ -133,17 +135,17 @@ async def _status_near(place_text: str, started: float) -> dict:
         out = []
         for r in rows:
             emoji, label = priority.CATEGORY_LABEL.get(r["category"], priority.CATEGORY_LABEL["other"])
-            out.append(f"{emoji} **{store.code(r['id'])}** {label} · {r['priority_level']} · "
+            out.append(f"- {emoji} **{store.code(r['id'])}** {label} · {r['priority_level']} · "
                        f"{r['report_count']} report{'s' if r['report_count'] > 1 else ''} · "
                        f"{int(r['distance_m'])} m · {r.get('place') or ''}")
         body = "\n".join(out)
-    return {"text": f"{head}\n{body}\n🗺️ Live map: {config.PUBLIC_BASE_URL}/\n{_footer(None, started)}"}
+    return {"text": f"{head}\n\n{body}\n\n🗺️ Live map: {config.PUBLIC_BASE_URL}/\n\n{_footer(None, started)}"}
 
 
 def _show_incident(incident_id: int, started: float) -> dict:
     inc = store.get_incident(incident_id)
     if not inc:
-        return {"text": f"🏙️ **{AGENT_NAME}**\nNo incident {store.code(incident_id)} yet."}
+        return {"text": f"🏙️ **{AGENT_NAME}**\n\nNo incident {store.code(incident_id)} yet."}
     now = time.time()
     p = priority.score(severity=inc["severity"], report_count=inc["report_count"],
                        first_seen=inc["first_seen"], last_seen=inc["last_seen"],
@@ -171,16 +173,16 @@ async def _report(text: str, image_url: str | None, sender: str, started: float)
     if not geo or not geo["ok"]:
         place = (geo or {}).get("place") or "that place"
         return {
-            "text": (f"🏙️ **{AGENT_NAME}**\nI understood: {priority.CATEGORY_LABEL[cls['category']][0]} "
-                     f"{priority.CATEGORY_LABEL[cls['category']][1]}, but I couldn't pin “{place}” on the map.\n"
+            "text": (f"🏙️ **{AGENT_NAME}**\n\nI understood: {priority.CATEGORY_LABEL[cls['category']][0]} "
+                     f"{priority.CATEGORY_LABEL[cls['category']][1]}, but I couldn't pin “{place}” on the map.\n\n"
                      "Reply with a landmark and area, like `near Forum Mall, Koramangala`, "
-                     "or paste coordinates like `12.9352, 77.6245`.\n" + _footer(cls, started)),
+                     "or paste coordinates like `12.9352, 77.6245`.\n\n" + _footer(cls, started)),
             "model": cls.get("model") or "keyword-rules",
         }
 
     if cls["category"] == "other" and cls.get("source") == "vision" and not cls.get("is_civic_issue", True):
-        return {"text": (f"🏙️ **{AGENT_NAME}**\nThis photo doesn't look like a civic issue to me. "
-                         "Send a photo of the pothole, garbage, broken light or drain, with one line on where it is.\n"
+        return {"text": (f"🏙️ **{AGENT_NAME}**\n\nThis photo doesn't look like a civic issue to me. "
+                         "Send a photo of the pothole, garbage, broken light or drain, with one line on where it is.\n\n"
                          + _footer(cls, started)), "model": cls.get("model")}
 
     lat, lon = geo["lat"], geo["lon"]
@@ -226,7 +228,8 @@ async def _report(text: str, image_url: str | None, sender: str, started: float)
                        recurring_count=inc.get("recurring_count", 0), now=now)
     inc["priority_score"], inc["priority_level"] = p["score"], p["level"]
     inc["department"] = priority.route(inc["category"], inc.get("corporation") or "")
-    inc["complaint"] = _complaint(inc, now)
+    first_note = next((t for t in texts if t), text)
+    inc["complaint"] = _complaint(inc, now, first_note)
     store.update_incident(inc["id"], {
         k: inc[k] for k in ("report_count", "severity", "last_seen", "ward_name", "ward_no", "corporation",
                             "priority_score", "priority_level", "department", "complaint")
@@ -241,6 +244,14 @@ async def _report(text: str, image_url: str | None, sender: str, started: float)
     }
 
 
+_MENTION_RE = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
+
+
+def clean_text(text: str) -> str:
+    """Drop leading @handles that ASI:One leaves in the message (e.g. '@citypulse-blr Pothole ...')."""
+    return _MENTION_RE.sub("", text or "").strip()
+
+
 _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
 
 
@@ -248,7 +259,7 @@ async def run_specialist_task(user_text: str, *, image_url: str | None = None, s
                               history: list | None = None) -> dict:
     """Entry point used by the uAgent. Returns {"text", "model", "latency_ms", ...}."""
     started = time.perf_counter()
-    text = (user_text or "").strip()
+    text = clean_text(user_text)
     low = text.lower()
 
     if low in ("", "help", "hi", "hello", "start", "?") and not image_url:
