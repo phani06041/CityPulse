@@ -110,7 +110,8 @@ footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
 @media (max-width:700px){{.tiles{{grid-template-columns:repeat(2,1fr)}} #map{{height:380px}}}}
 </style></head><body>
 <header><h1>🏙️ <a href="/" style="color:inherit;text-decoration:none">CityPulse</a></h1>
-<p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p></header>"""
+<p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p>
+<a href="https://asi1.ai/ai/citypulse-blr" target="_blank" rel="noopener" style="margin-left:auto;background:#111;color:#fff;padding:7px 14px;border-radius:8px;text-decoration:none;font-weight:600">💬 Raise a complaint on ASI:One</a></header>"""
 
 FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-blr">@citypulse-blr on ASI:One</a>.
 Map data © OpenStreetMap contributors. Items marked <span class="pill demo">demo</span> are sample data.</footer></body></html>"""
@@ -211,6 +212,7 @@ REPORT_FORM = """
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <button type="submit" id="rs" style="background:var(--acc);color:#fff;border-color:var(--acc)">Send report</button>
+      <button type="button" id="asi" title="Copies your report and opens CityPulse on ASI:One" style="background:#111;color:#fff;border-color:#111">💬 Raise on ASI:One</button>
       <span class="mut" id="rmsg"></span>
       <span class="mut" style="margin-left:auto;font-size:13px">Try the samples:
         <a href="#" data-t="Big pothole, two-wheelers swerving" data-w="near Silk Board junction">pothole</a> ·
@@ -235,6 +237,14 @@ $('loc').onclick=()=>{ if(!navigator.geolocation){$('rmsg').textContent='Locatio
     },
     ()=>{$('rmsg').textContent='Could not get your location. Type a landmark instead.';},{timeout:8000});};
 $('rw').oninput=()=>{ lat=lon=null; };
+$('asi').onclick=async()=>{
+  const t=$('rt').value.trim()||'Pothole, two-wheelers swerving', w=$('rw').value.trim();
+  const msg='@citypulse-blr '+t+(w?' at '+w:'');
+  let copied=false; try{ await navigator.clipboard.writeText(msg); copied=true; }catch(e){}
+  window.open('https://asi1.ai/ai/citypulse-blr','_blank','noopener');
+  $('rmsg').textContent=copied?'📋 Copied! Paste it into the ASI:One chat and send (attach a photo there if you have one).'
+                              :'Opened ASI:One. Type: '+msg;
+};
 $('rp').onchange=()=>{ const f=$('rp').files[0]; img=null; if(!f) return;
   const r=new FileReader(); r.onload=()=>{ const im=new Image(); im.onload=()=>{ const s=Math.min(1,1024/Math.max(im.width,im.height));
     const c=document.createElement('canvas'); c.width=im.width*s|0; c.height=im.height*s|0; c.getContext('2d').drawImage(im,0,0,c.width,c.height);
