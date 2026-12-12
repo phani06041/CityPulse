@@ -467,42 +467,67 @@ def _complaint(inc, note=""):
 
 
 def _footer(cls, started):
-    return (f"`agent: {AGENT_NAME} (Agentverse) | classifier: {(cls or {}).get('model') or 'keyword-rules'} | "
-            f"latency: {int((time.monotonic() - started) * 1000)} ms`")
+    return (f"`⚡ {AGENT_NAME} on Agentverse · classifier: {(cls or {}).get('model') or 'keyword-rules'} · "
+            f"{int((time.monotonic() - started) * 1000)} ms`")
+
+
+PRIORITY_BADGE = {"CRITICAL": "🟥", "HIGH": "🟧", "MEDIUM": "🟨", "LOW": "🟩"}
+
+
+def _sev_bar(sev):
+    return "▰" * sev + "▱" * (5 - sev)
+
+
+def _map_image(inc):
+    v = f"{inc['report_count']}{(inc.get('priority_level') or 'x')[0]}{(inc.get('status') or 'open')[0]}"
+    return f"{_base_url()}/map/{code(inc['id'])}.png?v={v}"
+
+
+def _buttons(inc):
+    url = f"{_base_url()}/incident/{code(inc['id'])}"
+    return (f"[🗺️ **Open live map**]({url}) · [📋 **Copy complaint**]({url}#c) · "
+            f"[📣 **Report another**]({_base_url()}/#report)")
 
 
 def _card(inc, merged, already, reasons, now, footer, view=False):
     emoji, label = CATEGORY_LABEL[inc["category"]]
-    n = inc["report_count"]
+    n, lvl = inc["report_count"], inc["priority_level"]
     ward = _ward_label(inc)
-    lines = [f"🏙️ **{AGENT_NAME} · Incident #{code(inc['id'])}**",
-             f"{emoji} {label} · Severity {inc['severity']}/5 · **{inc['priority_level']} priority**",
-             f"📍 {inc.get('place') or inc.get('address') or 'Pinned location'}{', ' + ward if ward else ''}"]
+    where = f"{inc.get('place') or inc.get('address') or 'Pinned location'}{', ' + ward if ward else ''}"
     if view:
-        lines.append(f"👥 {n} report{'s' if n > 1 else ''} · first seen {_ago(inc['first_seen'], now)} "
-                     f"({_date(inc['first_seen'])}) · status: {inc.get('status', 'open')}")
+        crowd = (f"{n} report{'s' if n > 1 else ''} · first seen {_ago(inc['first_seen'], now)} "
+                 f"({_date(inc['first_seen'])}) · status **{inc.get('status', 'open')}**")
     elif already:
-        lines.append(f"👥 You already reported this one · {n} report{'s' if n > 1 else ''} so far")
+        crowd = f"You already reported this one · {n} report{'s' if n > 1 else ''} so far"
     elif merged:
-        lines.append(f"👥 **You're report #{n}** · first seen {_ago(inc['first_seen'], now)} "
-                     f"({_date(inc['first_seen'])})")
+        crowd = f"🔥 **You're report #{n}** · first seen {_ago(inc['first_seen'], now)} ({_date(inc['first_seen'])})"
     else:
-        lines.append("👥 First report here · others who report it will be merged into this incident")
-    lines += [f"🏢 Route to: {inc['department']}", f"📊 Why {inc['priority_level']}: {', '.join(reasons)}",
-              f"📝 Ready-to-file complaint:\n> {inc['complaint']}",
-              f"🗺️ Live map: {_base_url()}/incident/{code(inc['id'])}",
-              "_CityPulse prepares the complaint. File it on the GBA grievance channel; "
-              "it is not an official GBA service._", footer]
-    return "\n\n".join(lines)
+        crowd = "✨ **First report here** · anyone who reports it next gets merged into this incident"
+    parts = [
+        f"### 🏙️ CityPulse · Incident #{code(inc['id'])}",
+        f"{emoji} **{label}** · {PRIORITY_BADGE.get(lvl, '⬜')} **{lvl} priority** · "
+        f"severity `{_sev_bar(inc['severity'])}` {inc['severity']}/5",
+        f"- 📍 **Where:** {where}\n- 👥 **Reports:** {crowd}\n- 🏢 **Route to:** {inc['department']}\n"
+        f"- 📊 **Why {lvl}:** {', '.join(reasons)}",
+        f"![Map of {code(inc['id'])}]({_map_image(inc)})",
+        f"**📝 Ready-to-file complaint**\n> {inc['complaint']}",
+        _buttons(inc),
+        "_CityPulse prepares the complaint for you to file with GBA. It is not an official GBA service._",
+        footer,
+    ]
+    return "\n\n".join(parts)
 
 
 # ============================ modes ============================
 
-HELP = (f"🏙️ **{AGENT_NAME}** · Bengaluru civic issue agent\n\nSend a photo and one line, like:\n\n"
+HELP = (f"### 🏙️ {AGENT_NAME} · Bengaluru's civic issue agent\n\n"
+        "📸 **Send a photo + one line** and in seconds you get the issue type, the exact spot, "
+        "how many others reported it, the right department and a ready-to-file complaint.\n\n"
+        "**Try:**\n\n"
         "- `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
         "- `Garbage dumped opposite Forum Mall, Koramangala`\n"
         "- `Streetlight out at 12.9352, 77.6245`\n\n"
-        "Other commands: `status near Indiranagar` · `CP-1024` to see one incident.\n\n")
+        "**Also:** `status near Indiranagar` (open issues within 2 km) · `CP-1001` (one incident)\n\n")
 _MENTION_RE = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
 _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
 
@@ -516,16 +541,17 @@ def status_near(place_text, started):
              geo["lat"] - d, geo["lat"] + d, geo["lon"] - d, geo["lon"] + d)
     near = sorted(((r, haversine_m(geo["lat"], geo["lon"], r["lat"], r["lon"])) for r in rows), key=lambda x: x[1])
     near = sorted([x for x in near if x[1] <= 2000], key=lambda x: (-(x[0]["priority_score"] or 0), x[1]))[:5]
-    head = f"🏙️ **{AGENT_NAME} · Open issues within 2 km of {place_text.title()}**"
+    head = f"### 📡 Open issues within 2 km of {place_text.title()}"
     if not near:
         body = "Nothing reported here yet. Send a photo and a line to be the first."
     else:
         body = "\n".join(
-            f"- {CATEGORY_LABEL.get(r['category'], CATEGORY_LABEL['other'])[0]} **{code(r['id'])}** "
+            f"- {PRIORITY_BADGE.get(r['priority_level'], '⬜')} {CATEGORY_LABEL.get(r['category'], CATEGORY_LABEL['other'])[0]} "
+            f"[**{code(r['id'])}**]({_base_url()}/incident/{code(r['id'])}) "
             f"{CATEGORY_LABEL.get(r['category'], CATEGORY_LABEL['other'])[1]} · {r['priority_level']} · "
             f"{r['report_count']} report{'s' if r['report_count'] > 1 else ''} · {int(dist)} m · {r.get('place') or ''}"
             for r, dist in near)
-    return f"{head}\n\n{body}\n\n🗺️ Live map: {_base_url()}/\n\n{_footer(None, started)}"
+    return f"{head}\n\n{body}\n\n[🗺️ **Open the live map**]({_base_url()}/)\n\n{_footer(None, started)}"
 
 
 def show_incident(iid, started):
@@ -599,7 +625,7 @@ def run_task(user_text, image_url=None, sender=""):
     text = _MENTION_RE.sub("", user_text or "").strip()
     low = text.lower()
     if low in ("", "help", "hi", "hello", "start", "?") and not image_url:
-        return HELP + f"🗺️ Live map: {_base_url()}/"
+        return HELP + f"[🗺️ **Open the live map**]({_base_url()}/) · [📣 **Report on the web**]({_base_url()}/#report)"
     if not _secret("TURSO_DATABASE_URL"):
         return f"🏙️ **{AGENT_NAME}**\n\nThis agent isn't configured yet (missing database secret)."
     ensure_schema()

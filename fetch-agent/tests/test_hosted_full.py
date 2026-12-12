@@ -81,13 +81,13 @@ def test_report_merge_and_lookup(hosted):
     run = hosted["run_task"]
     t1 = run("@citypulse-blr Pothole near Marathahalli bridge, two-wheelers swerving", None, "agent1qa")
     assert "Incident #CP-1001" in t1 and "First report here" in t1 and "@citypulse" not in t1
-    assert "Pothole" in t1 and "\n\n🏢 Route to: GBA · Road Infrastructure" in t1
-    assert "https://citypulse.test/incident/CP-1001" in t1 and "(Agentverse)" in t1
+    assert "Pothole" in t1 and "🏢 **Route to:** GBA · Road Infrastructure" in t1
+    assert "https://citypulse.test/incident/CP-1001" in t1 and "on Agentverse" in t1
     t2 = run("big pothole at marathahalli bridge", None, "agent1qb")
     assert "You're report #2" in t2
     t3 = run("Pothole near Marathahalli bridge", None, "agent1qb")
     assert "You already reported this one" in t3
-    assert "Incident #CP-1001" in run("CP-1001") and "status: open" in run("CP-1001")
+    assert "Incident #CP-1001" in run("CP-1001") and "status **open**" in run("CP-1001")
     assert "CP-1001" in run("status near Indiranagar") or "Nothing reported" in run("status near Indiranagar")
     inc = hosted["q"]("SELECT * FROM incidents WHERE id=1001")[0]
     assert inc["report_count"] == 2 and "@" not in inc["complaint"]
@@ -141,3 +141,11 @@ def test_same_ids_and_rows_as_render_backend(hosted, tmp_path, monkeypatch):
     inc = store.get_incident(1001)
     assert inc and inc["category"] == "pothole" and store.list_incidents()[0]["id"] == 1001
     store.reset_for_tests()
+
+
+def test_card_has_map_picture_and_buttons(hosted):
+    t = hosted["run_task"]("Pothole near Marathahalli bridge", None, "agent1qa")
+    assert "![Map of CP-1001](https://citypulse.test/map/CP-1001.png?v=" in t
+    assert "[🗺️ **Open live map**](https://citypulse.test/incident/CP-1001)" in t
+    assert "`▰▰▰▱▱` 3/5" in t or "`▰▰▰▰▱` 4/5" in t
+    assert "### 🏙️ CityPulse · Incident #CP-1001" in t
