@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
+from fetch_users_ping import track_shipmas_user
 from citypulse import config, geocode, pipeline, priority, staticmap, store, wards
 
 @asynccontextmanager
@@ -189,6 +190,40 @@ async def web_report(body: WebReport, request: Request):
     inc_id = res.get("incident_id")
     return {"text": res.get("text", ""), "model": res.get("model"), "latency_ms": res.get("latency_ms"),
             "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False)}
+
+
+class AgentChat(BaseModel):
+    text: str = ""
+    image_url: str | None = None
+    sender: str = ""
+
+
+_AGENT_RATE: dict[str, deque] = defaultdict(deque)
+
+
+@app.post("/api/agent-chat")
+async def agent_chat(body: AgentChat, request: Request):
+    """Backend for the thin CityPulse agent hosted on Agentverse (see agentverse_hosted/agent.py).
+
+    Same pipeline and same database as the mailbox agent, so reports from both merge."""
+    key = request.headers.get("x-citypulse-key", "")
+    if not config.AGENT_CHAT_KEY or not hmac.compare_digest(key, config.AGENT_CHAT_KEY):
+        raise HTTPException(403, "Bad or missing X-CityPulse-Key")
+    sender = (body.sender or "anon").strip()[:128]
+    q, now = _AGENT_RATE[sender], time.time()
+    while q and now - q[0] > 3600:
+        q.popleft()
+    if len(q) >= 60:
+        return {"reply": f"🏙️ **{pipeline.AGENT_NAME}**\n\nThat's a lot of reports in an hour. Please try again later."}
+    q.append(now)
+    text = (body.text or "").strip()[:1000]
+    image = body.image_url if body.image_url and body.image_url.startswith(("https://", "http://")) else None
+    if not text and not image:
+        return {"reply": ""}
+    track_shipmas_user(sender)
+    res = await pipeline.run_specialist_task(text, image_url=image, sender=sender)
+    return {"reply": res.get("text", ""), "latency_ms": res.get("latency_ms"),
+            "incident": store.code(res["incident_id"]) if res.get("incident_id") else None}
 
 
 class AdminAction(BaseModel):

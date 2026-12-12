@@ -64,6 +64,9 @@ BLR_VIEWBOX = "77.37,13.18,77.85,12.73"
 # Show a map picture inside the ASI:One reply (markdown image of /map/CP-xxxx.png).
 INLINE_MAP = os.getenv("CITYPULSE_INLINE_MAP", "true").lower() != "false"
 
+# Shared secret for the Agentverse-hosted agent calling POST /api/agent-chat. Blank = endpoint off.
+AGENT_CHAT_KEY = os.getenv("CITYPULSE_AGENT_KEY", "").strip()
+
 # Admin actions (delete a stray incident, mark demo/fixed) need this token. Blank = disabled.
 ADMIN_TOKEN = os.getenv("CITYPULSE_ADMIN_TOKEN", "").strip()
 

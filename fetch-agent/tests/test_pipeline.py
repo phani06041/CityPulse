@@ -389,3 +389,83 @@ def test_map_png_without_tiles(monkeypatch):
 def test_inline_map_can_be_turned_off(monkeypatch):
     monkeypatch.setattr(config, "INLINE_MAP", False)
     assert "![Map" not in run("Pothole near Marathahalli bridge", sender="a")["text"]
+
+
+def test_agent_chat_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+    import web
+
+    pings = []
+    monkeypatch.setattr(web, "track_shipmas_user", lambda s: pings.append(s))
+    with TestClient(web.app) as c:
+        body = {"text": "@citypulse-blr Pothole near Marathahalli bridge", "sender": "agent1quser"}
+        assert c.post("/api/agent-chat", json=body).status_code == 403  # off without a key
+        monkeypatch.setattr(config, "AGENT_CHAT_KEY", "k1")
+        assert c.post("/api/agent-chat", json=body, headers={"X-CityPulse-Key": "bad"}).status_code == 403
+        r = c.post("/api/agent-chat", json=body, headers={"X-CityPulse-Key": "k1"}).json()
+        assert "Incident #CP-1001" in r["reply"] and r["incident"] == "CP-1001"
+        assert pings == ["agent1quser"]
+        # The same person through the mailbox agent merges, not duplicates.
+        again = run("Pothole near Marathahalli bridge", sender="agent1quser")
+        assert "You already reported this one" in again["text"]
+        empty = c.post("/api/agent-chat", json={"text": "", "sender": "x"}, headers={"X-CityPulse-Key": "k1"})
+        assert empty.json()["reply"] == ""
+
+
+def test_hosted_agent_relay(monkeypatch):
+    """Load the paste-ready hosted agent with a stand-in `agent` and a fake backend."""
+    import types
+    from pathlib import Path
+    from uagents_core.contrib.protocols.chat import ChatMessage, ResourceContent, TextContent, Resource
+
+    src = (Path(__file__).parent.parent / "agentverse_hosted" / "agent.py").read_text()
+    included = []
+    ns = {"agent": types.SimpleNamespace(include=lambda proto, **k: included.append(proto)),
+          "CITYPULSE_AGENT_KEY": "k1", "__name__": "hosted"}
+    exec(compile(src, "hosted_agent.py", "exec"), ns)
+    assert included
+
+    posted = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"reply": "CARD"}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            posted.update(url=url, headers=headers, json=json)
+            return FakeResp()
+
+    monkeypatch.setattr(ns["httpx"], "AsyncClient", FakeClient)
+    sent = []
+
+    class Ctx:
+        logger = types.SimpleNamespace(error=lambda *a: None)
+
+        async def send(self, to, m):
+            sent.append(m)
+
+    msg = ChatMessage(timestamp=ns["_now"](), msg_id=ns["uuid4"](), content=[
+        TextContent(type="text", text="Pothole near Silk Board"),
+        ResourceContent(type="resource", resource_id=ns["uuid4"](),
+                        resource=Resource(uri="https://img.test/p.jpg", metadata={"mime_type": "image/jpeg"})),
+    ])
+    asyncio.run(ns["on_chat"](Ctx(), "agent1qjudge", msg))
+    assert posted["url"] == "https://citypulse-hk4q.onrender.com/api/agent-chat"
+    assert posted["headers"] == {"X-CityPulse-Key": "k1"}
+    assert posted["json"] == {"text": "Pothole near Silk Board", "image_url": "https://img.test/p.jpg",
+                              "sender": "agent1qjudge"}
+    assert type(sent[0]).__name__ == "ChatAcknowledgement"
+    assert sent[-1].content[0].text == "CARD"
