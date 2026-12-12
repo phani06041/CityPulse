@@ -289,7 +289,19 @@ def test_web_report_form(monkeypatch):
         img = "data:image/jpeg;base64," + "A" * 100
         c.post("/api/report", json={"text": "pothole", "where": "Marathahalli bridge", "image": img,
                                      "client_id": "browser3"})
-        assert all(not (r["image_url"] or "").startswith("data:") for r in store.get_reports(1))
+        assert all(not (r["image_url"] or "").startswith("data:") for r in store.get_reports(1001))
+        # ...but they are kept in the photos table and shown on the incident page.
+        import base64
+        jpg = base64.b64encode(b"\xff\xd8\xff\xe0fakejpeg").decode()
+        c.post("/api/report", json={"text": "pothole", "where": "Marathahalli bridge", "image": "data:image/jpeg;base64," + jpg,
+                                     "client_id": "browser4"})
+        urls = [r["image_url"] for r in store.get_reports(1001) if r["image_url"]]
+        assert urls and "/photo/" in urls[-1]
+        key = urls[-1].rsplit("/", 1)[1]
+        ph = c.get("/photo/" + key)
+        assert ph.status_code == 200 and ph.headers["content-type"] == "image/jpeg" and ph.content.startswith(b"\xff\xd8")
+        assert "/photo/" + key in c.get("/incident/CP-1001").text
+        assert c.get("/photo/" + "0" * 24).status_code == 404
         # Validation.
         assert c.post("/api/report", json={"text": "pothole", "where": ""}).status_code == 400
         assert c.post("/api/report", json={"text": "", "where": "Indiranagar"}).status_code == 400

@@ -5,6 +5,8 @@ Routes: /  ·  /incident/CP-1001  ·  /api/health  ·  /api/stats  ·  /api/inci
 
 from __future__ import annotations
 
+import re
+
 import hmac
 import html
 import json
@@ -35,7 +37,7 @@ def _e(v) -> str:
 
 
 def _safe_url(u: str | None) -> str:
-    return u if u and u.startswith(("https://", "http://")) else ""
+    return u if u and (u.startswith(("https://", "http://")) or re.fullmatch(r"/photo/[0-9a-f]{24}", u)) else ""
 
 
 def _public(inc: dict) -> dict:
@@ -128,6 +130,9 @@ button{{font:inherit;padding:7px 14px;border-radius:10px;border:1px solid var(--
 button:hover{{filter:brightness(1.05);transform:translateY(-1px)}}
 #rs{{background:linear-gradient(135deg,#7c3aed,#db2777)!important;border:0!important}} #asi{{background:linear-gradient(135deg,#111827,#4338ca)!important;border:0!important}}
 #loc{{background:#ecfeff;border-color:#a5f3fc}}
+.tools{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}}
+.tools input[type=search],.tools select{{padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit}}
+.tools input[type=search]{{flex:1 1 220px}}
 .pager{{display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;margin:14px 0}}
 .pager button{{min-width:38px;border-radius:99px;border-color:#ddd6fe;color:#5b21b6}}
 .pager button.on{{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff;border:0}}
@@ -288,29 +293,31 @@ function cpTiles(map){
 
 MAP_JS = """
 const COL={CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'};
+const PRI={CRITICAL:4,HIGH:3,MEDIUM:2,LOW:1};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let map=null;
-if(window.L){ map=L.map('map',{preferCanvas:true}).setView([12.9716,77.5946],11); cpTiles(map); }
+let map=null, layer=null;
+if(window.L){ map=L.map('map',{preferCanvas:true}).setView([12.9716,77.5946],11); cpTiles(map); layer=L.layerGroup().addTo(map); }
 else { document.getElementById('map').innerHTML='<div class="mapfail">🗺️ The map could not load in this view. <a href="/" target="_blank" rel="noopener">Open CityPulse in a new tab ↗</a></div>'; }
+const ago=t=>{const m=(Date.now()/1000-t)/60; return m<60?Math.max(1,Math.round(m))+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago';};
 fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
-  const list=document.getElementById('list'); const pts=[]; const rows=[];
-  items.forEach(i=>{
-    const r=6+Math.min(i.reports,8)*2;
-    if(map) L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2})
-     .addTo(map).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
-       ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
-    pts.push([i.lat,i.lon]);
-    const d=document.createElement('a'); d.className='row r'+i.priority; d.href='/incident/'+encodeURIComponent(i.code); d.style.textDecoration='none'; d.style.color='inherit';
-    d.innerHTML=`<span class="emo">${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
-      <span class="mut">${i.ward?'· '+esc(i.ward):''}</span></span>
-      <span class="mut">${i.reports} report${i.reports>1?'s':''}</span>
-      ${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`;
-    rows.push(d);
-  });
-  if(map&&pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14});
+  const list=document.getElementById('list'), pager=document.getElementById('pager'), $=id=>document.getElementById(id);
   if(!items.length) return;  // keep the server-rendered list
-  const PER=10, pages=Math.ceil(rows.length/PER), pager=document.getElementById('pager');
-  const show=p=>{ list.replaceChildren(...rows.slice(p*PER,(p+1)*PER));
+  const tools=$('tools'); tools.hidden=false;
+  const cats=[...new Map(items.map(i=>[i.category,i.emoji+' '+i.label])).entries()];
+  $('fcat').insertAdjacentHTML('beforeend',cats.map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join(''));
+  const saved=JSON.parse(localStorage.getItem('cpTools')||'{}'); try{ for(const k in saved){ const el=$(k); if(el){ if(el.type==='checkbox') el.checked=saved[k]; else el.value=saved[k]; } } }catch(e){}
+  const SORT={priority:(a,b)=>b.score-a.score||b.last_seen-a.last_seen, new:(a,b)=>b.last_seen-a.last_seen, old:(a,b)=>a.first_seen-b.first_seen,
+    sev:(a,b)=>b.severity-a.severity||(PRI[b.priority]||0)-(PRI[a.priority]||0), reports:(a,b)=>b.reports-a.reports||b.last_seen-a.last_seen,
+    place:(a,b)=>a.place.localeCompare(b.place), ward:(a,b)=>(a.ward||'~').localeCompare(b.ward||'~')||b.score-a.score};
+  const row=i=>{ const d=document.createElement('a'); d.className='row r'+i.priority; d.href='/incident/'+encodeURIComponent(i.code); d.style.textDecoration='none'; d.style.color='inherit';
+    d.innerHTML=`<span class="emo">${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
+      <span class="mut">${i.ward?'· '+esc(i.ward):''} · ${ago(i.last_seen)}</span></span>
+      <span class="mut">${i.reports} report${i.reports>1?'s':''}</span>
+      ${i.status==='resolved'?'<span class="pill demo">resolved</span>':''}${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`; return d; };
+  let rows=[], fitted=false;
+  const PER=10;
+  const show=p=>{ const pages=Math.ceil(rows.length/PER); list.replaceChildren(...rows.slice(p*PER,(p+1)*PER).map(row));
+    if(!rows.length) list.innerHTML='<div class="row mut">Nothing matches these filters.</div>';
     if(pages<2){ pager.innerHTML=''; return; }
     let h=`<button ${p?'':'disabled'} data-p="${p-1}">‹ Prev</button>`;
     for(let k=0;k<pages;k++){ if(pages>7&&k>1&&k<pages-2&&Math.abs(k-p)>1){ if(!h.endsWith('…</span>')) h+='<span class="mut">…</span>'; continue; }
@@ -318,7 +325,21 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
     h+=`<button ${p<pages-1?'':'disabled'} data-p="${p+1}">Next ›</button><span class="mut">${p*PER+1}–${Math.min(rows.length,(p+1)*PER)} of ${rows.length}</span>`;
     pager.innerHTML=h;
     pager.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>{ show(+b.dataset.p); list.scrollIntoView({behavior:'smooth',block:'start'}); }); };
-  show(0);
+  const apply=()=>{ const q=$('q').value.trim().toLowerCase(), c=$('fcat').value, pr=$('fpri').value, st=$('fst').value, hd=$('fdemo').checked;
+    try{ localStorage.setItem('cpTools',JSON.stringify({sort:$('sort').value,fcat:c,fpri:pr,fst:st,fdemo:hd})); }catch(e){}
+    rows=items.filter(i=>(!c||i.category===c)&&(!pr||i.priority===pr)&&(!st||i.status===st)&&(!hd||!i.demo)
+      &&(!q||(i.place+' '+i.ward+' '+i.code+' '+i.label).toLowerCase().includes(q))).sort(SORT[$('sort').value]||SORT.priority);
+    $('count').textContent=rows.length===items.length?`${items.length} incidents`:`${rows.length} of ${items.length}`;
+    if(layer){ layer.clearLayers(); const pts=[];
+      rows.forEach(i=>{ const r=6+Math.min(i.reports,8)*2;
+        L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2})
+         .addTo(layer).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
+           ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
+        pts.push([i.lat,i.lon]); });
+      if(pts.length&&!fitted){ map.fitBounds(pts,{padding:[30,30],maxZoom:14}); fitted=true; } }
+    show(0); };
+  ['sort','fcat','fpri','fst','fdemo'].forEach(id=>$(id).onchange=apply); $('q').oninput=apply;
+  apply();
 });
 """
 
@@ -427,6 +448,15 @@ def admin_incident(code: str, body: AdminAction, request: Request):
     else:
         raise HTTPException(400, "action must be delete, demo, undemo, fixed or open")
     return {"ok": True, "code": store.code(inc["id"]), "action": act}
+
+
+@app.get("/photo/{key}")
+def photo(key: str):
+    got = store.get_photo(key) if re.fullmatch(r"[0-9a-f]{24}", key) else None
+    if not got:
+        raise HTTPException(404, "Photo not found")
+    mime, data = got
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/map/{code}.png")
@@ -560,7 +590,16 @@ def index(page: int = 1, msg: str = ""):
     return HEAD.format(title="CityPulse · Bengaluru civic issues map") + bar + f"""
 <main>{note}{REPORT_FORM}<div class="tiles">{tiles}</div>
 <div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list below has every incident.</div></noscript></div>
-<div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></main>
+<div class="tools" id="tools" hidden>
+<input id="q" type="search" placeholder="Search place, ward or CP-number" aria-label="Search">
+<select id="sort" aria-label="Sort"><option value="priority">Sort: Priority</option><option value="new">Newest first</option>
+<option value="old">Oldest first</option><option value="sev">Severity</option><option value="reports">Most reports</option>
+<option value="place">Place A–Z</option><option value="ward">Ward</option></select>
+<select id="fcat" aria-label="Category"><option value="">All issues</option></select>
+<select id="fpri" aria-label="Priority"><option value="">All priorities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select>
+<select id="fst" aria-label="Status"><option value="">Open + resolved</option><option value="open">Open only</option><option value="resolved">Resolved only</option></select>
+<label class="mut"><input type="checkbox" id="fdemo"> hide demo</label>
+<span class="mut" id="count"></span></div><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></main>
 <script>{FRAME_JS}</script><script>{TILES_JS}</script><script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
 
 

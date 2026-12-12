@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS reports (
     classifier TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rep_inc ON reports(incident_id);
+CREATE TABLE IF NOT EXISTS photos (
+    key TEXT PRIMARY KEY,
+    mime TEXT NOT NULL,
+    data TEXT NOT NULL,
+    ts REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS geocache (
     q TEXT PRIMARY KEY,
     result TEXT NOT NULL,
@@ -292,6 +298,31 @@ def get_reports(incident_id: int) -> list[dict]:
             (incident_id,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+MAX_PHOTO_B64 = 900_000  # ~650 KB image; the web form already resizes to 1024 px
+
+
+def save_photo(data_url: str) -> str | None:
+    """Keep a web-uploaded photo (data: URL) and return its key, or None if it isn't a usable image."""
+    head, sep, data = (data_url or "").partition(",")
+    if not sep or not head.startswith("data:image/") or ";base64" not in head or len(data) > MAX_PHOTO_B64:
+        return None
+    mime = head[5:].split(";")[0]
+    if mime not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+        return None
+    key = hashlib.sha256(data.encode()).hexdigest()[:24]
+    with connect() as con:
+        con.execute("INSERT OR IGNORE INTO photos (key, mime, data, ts) VALUES (?,?,?,?)",
+                    (key, mime, data, time.time()))
+    return key
+
+
+def get_photo(key: str) -> tuple[str, bytes] | None:
+    import base64
+    with connect() as con:
+        r = con.execute("SELECT mime, data FROM photos WHERE key=?", (key,)).fetchone()
+    return (r["mime"], base64.b64decode(r["data"])) if r else None
 
 
 def list_incidents(limit: int = 2000) -> list[dict]:
