@@ -871,6 +871,7 @@ def action(kind, iid, rest, sender, started):
         # Closed when someone who reported it says so, or when two different people do.
         if inc["status"] != "fixed" and (rhash in reporters or len(claims) >= 2):
             q("UPDATE incidents SET status='fixed', last_seen=? WHERE id=?", now, iid)
+            inc["status"] = "fixed"
             msg = (f"✅ **{c} marked fixed.** Thanks for checking! If it comes back, report it again and "
                    "CityPulse will flag it as recurring.")
         elif inc["status"] == "fixed":

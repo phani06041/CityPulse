@@ -215,6 +215,7 @@ def test_buttons_drive_the_same_commands(hosted):
     # Planner-routed tap arrives as a sentence.
     t = run("The user selected It's fixed for incident CP-1001", None, "alice")
     assert "marked fixed" in t
+    assert '"FIXED"' in json.dumps(hosted["_CARD"]["value"][1])
     t = run(json.dumps({"action": "status", "area": "Marathahalli bridge"}), None, "carol")
     assert "Open issues within 2 km" in t
 
