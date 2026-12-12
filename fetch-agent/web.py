@@ -15,10 +15,10 @@ import time
 from collections import defaultdict, deque
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from citypulse import config, geocode, pipeline, priority, store, wards
+from citypulse import config, geocode, pipeline, priority, staticmap, store, wards
 
 @asynccontextmanager
 async def _lifespan(_app):
@@ -215,6 +215,13 @@ def admin_incident(code: str, body: AdminAction, request: Request):
     return {"ok": True, "code": store.code(inc["id"]), "action": act}
 
 
+@app.get("/map/{code}.png")
+async def map_png(code: str):
+    inc = _load(code)
+    png = await staticmap.render(inc["id"])
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
+
+
 @app.get("/api/reverse")
 async def web_reverse(lat: float, lon: float):
     """Readable place for 'Use my location' (Bengaluru area only)."""
@@ -316,7 +323,10 @@ def incident_page(code: str):
     ward = pipeline._ward_label(inc)
     demo = '<span class="pill demo">demo</span> ' if p["demo"] else ""
     data = json.dumps({"lat": inc["lat"], "lon": inc["lon"], "pr": p["priority"]})
-    return HEAD.format(title=f"{p['code']} · {p['label']} · CityPulse") + f"""
+    og = (f'<meta property="og:title" content="{_e(p["code"])} · {_e(p["label"])} · CityPulse">'
+          f'<meta property="og:image" content="{_e(staticmap.image_url(inc))}">'
+          '<meta name="twitter:card" content="summary_large_image"></head>')
+    return HEAD.format(title=f"{p['code']} · {p['label']} · CityPulse").replace("</head>", og, 1) + f"""
 <main>
 <div class="card">
   <h2 style="margin:0 0 6px">{_e(p['emoji'])} {_e(p['label'])} · {_e(p['code'])} {demo}<span class="pill {_e(p['priority'])}">{_e(p['priority'])}</span></h2>

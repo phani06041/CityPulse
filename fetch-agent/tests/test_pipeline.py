@@ -341,3 +341,51 @@ def test_admin_actions(monkeypatch):
         assert store.get_incident(1001) is None and store.get_reports(1001) == []
         assert c.post(url, json={"action": "delete"}, headers=h).status_code == 404
         assert c.post("/api/admin/incident/CP-1002", json={"action": "x"}, headers=h).status_code == 400
+
+
+def test_inline_map_png(monkeypatch):
+    from fastapi.testclient import TestClient
+    import web
+    from citypulse import staticmap
+
+    calls = []
+
+    async def fake_tile(client, z, x, y):
+        calls.append((z, x, y))
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (256, 256), (200, 220, 200)).save(buf, "PNG")
+        return buf.getvalue()
+
+    monkeypatch.setattr(staticmap, "_tile", fake_tile)
+    r = run("Pothole near Marathahalli bridge", sender="a")
+    assert "![Map of CP-1001](https://citypulse.test/map/CP-1001.png?v=" in r["text"]
+    run("Garbage dumped near Marathahalli bridge", sender="b")  # a second pin nearby
+    with TestClient(web.app) as c:
+        res = c.get("/map/CP-1001.png")
+        assert res.status_code == 200 and res.headers["content-type"] == "image/png"
+        assert res.content[:8] == b"\x89PNG\r\n\x1a\n"
+        n = len(calls)
+        assert c.get("/map/CP-1001.png").content == res.content and len(calls) == n  # cached
+        assert c.get("/map/CP-9999.png").status_code == 404
+        assert 'og:image' in c.get("/incident/CP-1001").text
+
+
+def test_map_png_without_tiles(monkeypatch):
+    from fastapi.testclient import TestClient
+    import web
+    from citypulse import staticmap
+
+    async def no_tile(*a):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(staticmap, "_tile", no_tile)
+    run("Pothole near Marathahalli bridge", sender="a")
+    with TestClient(web.app) as c:
+        assert c.get("/map/CP-1001.png").content[:4] == b"\x89PNG"
+
+
+def test_inline_map_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(config, "INLINE_MAP", False)
+    assert "![Map" not in run("Pothole near Marathahalli bridge", sender="a")["text"]

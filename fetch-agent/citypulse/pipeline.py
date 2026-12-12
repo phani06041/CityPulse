@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import config, geocode, priority, store, wards
+from . import config, geocode, priority, staticmap, store, wards
 from .classify import classify
 
 LOG = logging.getLogger("citypulse.pipeline")
@@ -106,6 +106,8 @@ def _card(inc: dict, *, merged: bool, already: bool, reasons: list[str], now: fl
     lines.append(f"🏢 Route to: {inc['department']}")
     lines.append(f"📊 Why {inc['priority_level']}: {', '.join(reasons)}")
     lines.append(f"📝 Ready-to-file complaint:\n> {inc['complaint']}")
+    if config.INLINE_MAP:
+        lines.append(f"![Map of {store.code(inc['id'])}]({staticmap.image_url(inc)})")
     lines.append(f"🗺️ Live map: {_incident_url(inc['id'])}")
     lines.append("_CityPulse prepares the complaint. File it on the GBA grievance channel; "
                  "it is not an official GBA service._")

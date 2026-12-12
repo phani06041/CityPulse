@@ -61,6 +61,9 @@ NOMINATIM_UA = os.getenv("NOMINATIM_USER_AGENT", f"CityPulse/0.1 (+{PUBLIC_BASE_
 # Greater Bengaluru bounding box: left, top, right, bottom (lon, lat, lon, lat).
 BLR_VIEWBOX = "77.37,13.18,77.85,12.73"
 
+# Show a map picture inside the ASI:One reply (markdown image of /map/CP-xxxx.png).
+INLINE_MAP = os.getenv("CITYPULSE_INLINE_MAP", "true").lower() != "false"
+
 # Admin actions (delete a stray incident, mark demo/fixed) need this token. Blank = disabled.
 ADMIN_TOKEN = os.getenv("CITYPULSE_ADMIN_TOKEN", "").strip()
 
