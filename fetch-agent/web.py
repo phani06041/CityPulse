@@ -145,89 +145,78 @@ Map data © OpenStreetMap contributors. Items marked <span class="pill demo">dem
 
 # ---- Merry Shipmas theme (December) ------------------------------------------------
 # Additive layer on top of the base page: festive colours, a scrolling credits ticker,
-# a drifting wall of names behind the page and a credits footer. Remove this block to go back to the plain page.
+# two faint lines of names behind the page, a credits line and a credits footer. Remove this block to go back to the plain page.
 THEME_CSS = """
-body{background:radial-gradient(1100px 600px at 15% 0%,#14532d 0,transparent 60%),radial-gradient(900px 600px at 100% 100%,#7f1d1d 0,transparent 60%),
-  linear-gradient(180deg,#062019,#0a1f17 55%,#160b0e);background-attachment:fixed;color:var(--fg)}
+body{background:
+  radial-gradient(circle at 1px 1px,#facc1514 1px,transparent 1.5px) 0 0/28px 28px,
+  radial-gradient(1200px 700px at 50% -10%,#14532d 0,transparent 70%),
+  linear-gradient(180deg,#0a2a1f,#071b15 60%,#0d1512);background-attachment:fixed}
 header{background:linear-gradient(100deg,#7f1d1d,#b91c1c 35%,#15803d 75%,#166534);box-shadow:0 6px 24px #0006;position:relative;z-index:2}
 header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px;pointer-events:none;
   background:radial-gradient(circle,#facc15 3px,transparent 4px) 0 0/36px 10px,radial-gradient(circle,#ef4444 3px,transparent 4px) 12px 0/36px 10px,
-  radial-gradient(circle,#22c55e 3px,transparent 4px) 24px 0/36px 10px;animation:xm-twinkle 1.6s steps(2) infinite}
-@keyframes xm-twinkle{50%{filter:brightness(1.6) saturate(1.4);opacity:.75}}
+  radial-gradient(circle,#22c55e 3px,transparent 4px) 24px 0/36px 10px;animation:xm-twinkle 3s ease-in-out infinite}
+@keyframes xm-twinkle{50%{filter:brightness(1.35);opacity:.85}}
 .xm-badge{background:#fff3;border:1px solid #fff6;border-radius:99px;padding:3px 10px;font-size:13px;font-weight:700;white-space:nowrap}
-.xm-ticker{position:relative;z-index:2;background:#052e16;color:#fde68a;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:600;border-bottom:2px solid #facc15;margin-top:7px}
-.xm-ticker div{display:inline-block;padding:7px 0;animation:xm-scroll 45s linear infinite}
+.xm-ticker{position:relative;z-index:2;background:#052e16;color:#fde68acc;overflow:hidden;white-space:nowrap;font-size:13px;font-weight:500;
+  letter-spacing:.03em;border-bottom:1px solid #facc1566;margin-top:7px}
+.xm-ticker div{display:inline-block;padding:6px 0;animation:xm-scroll 120s linear infinite}
 .xm-ticker:hover div{animation-play-state:paused}
-.xm-ticker span{padding:0 28px}
+.xm-ticker span{padding:0 22px}
+.xm-ticker span+span:before{content:"✦";color:#facc1580;margin-right:44px;margin-left:-22px}
 @keyframes xm-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-/* name wall: big outlined names drifting left and right behind the page */
-.xm-wall{position:fixed;inset:-10% -10%;pointer-events:none;z-index:0;display:flex;flex-direction:column;justify-content:space-around;
-  transform:rotate(-7deg);overflow:hidden}
-.xm-row{white-space:nowrap;font:900 clamp(46px,7.5vw,118px)/1 system-ui,-apple-system,"Segoe UI",sans-serif;text-transform:uppercase;letter-spacing:.04em}
-.xm-row div{display:inline-block;will-change:transform;animation:xm-scroll var(--d,70s) linear infinite}
+/* background names: two faint, slow lines of letter-spaced small caps */
+.xm-wall{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.xm-row{position:absolute;left:0;white-space:nowrap;font:500 15px/1 Georgia,"Times New Roman",serif;font-variant:small-caps;
+  letter-spacing:.5em;color:#fde68a;opacity:.18}
+.xm-row div{display:inline-block;animation:xm-scroll 360s linear infinite}
 .xm-row.rev div{animation-direction:reverse}
-.xm-row i{font-style:normal;padding:0 .35em;color:#facc15;opacity:.35;-webkit-text-stroke:0}
-.xm-o{color:transparent;-webkit-text-stroke:1.5px #facc1575}
-.xm-r{color:transparent;-webkit-text-stroke:1.5px #f8717170}
-.xm-s{color:#ffffff1c}
-.xm-g{background:linear-gradient(90deg,#facc15,#fde68a,#f59e0b,#facc15);-webkit-background-clip:text;background-clip:text;color:transparent;opacity:.4}
-.xm-serif{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-weight:700;text-transform:none;letter-spacing:0}
+.xm-row i{font-style:normal;padding:0 1.6em;opacity:.6}
+/* credits under the ticker: still, centred, gold hairlines */
+.xm-hero{position:relative;z-index:1;text-align:center;padding:22px 16px 6px;color:#fde68a}
+.xm-hero .n{display:inline-flex;align-items:center;gap:18px;font:400 clamp(18px,2.2vw,26px)/1.2 Georgia,"Times New Roman",serif;
+  font-variant:small-caps;letter-spacing:.18em}
+.xm-hero .n:before,.xm-hero .n:after{content:"";width:clamp(30px,8vw,110px);height:1px;background:linear-gradient(90deg,transparent,#facc15aa)}
+.xm-hero .n:after{transform:scaleX(-1)}
+.xm-hero .n b{font-weight:400;color:#fff7d6}
+.xm-hero .n em{font-style:normal;color:#f87171;font-size:.7em}
+.xm-hero small{display:block;margin-top:6px;font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:#d1fae599}
 main,footer{position:relative;z-index:1}
-footer{color:#d1fae5cc} footer a{color:#fde68a}
+footer{color:#d1fae5aa} footer a{color:#fde68a}
 .t0{background:linear-gradient(135deg,#b91c1c,#7f1d1d)} .t1{background:linear-gradient(135deg,#15803d,#166534)}
 .t2{background:linear-gradient(135deg,#ca8a04,#a16207)} .t3{background:linear-gradient(135deg,#dc2626,#9f1239)}
 .t4{background:linear-gradient(135deg,#0f766e,#115e59)}
-.tile,.card,.list{box-shadow:0 10px 30px #0007}
+.tile,.card,.list{box-shadow:0 10px 30px #0006}
 .card{border-image:linear-gradient(90deg,#b91c1c,#facc15,#15803d,#facc15,#b91c1c) 1 0 0 0}
-#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 10px 30px #0008}
+#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 10px 30px #0007}
 #rs{background:linear-gradient(135deg,#b91c1c,#15803d)!important}
-.pager .mut{color:#d1fae5cc} .pager button{background:#fff}
+.pager .mut{color:#d1fae5aa} .pager button{background:#fff}
 .pager button.on{background:linear-gradient(135deg,#b91c1c,#15803d)}
-.xm-hero{position:relative;z-index:1;overflow:hidden;white-space:nowrap;padding:14px 0 4px;
-  font:italic 700 clamp(26px,3.4vw,44px)/1.1 Georgia,"Times New Roman",serif;color:#fde68a;text-shadow:0 2px 18px #facc1555}
-.xm-hero div{display:inline-block;animation:xm-scroll 40s linear infinite}
-.xm-hero i{font-style:normal;color:#f87171;padding:0 .5em}
-.xm-credits{margin:6px auto 0;display:inline-flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;
-  background:#ffffff12;border:1px solid #facc1566;border-radius:99px;padding:8px 18px;color:#fde68a;font-weight:600;backdrop-filter:blur(4px)}
-.xm-credits b{color:#fff}
-@media (prefers-reduced-motion:reduce){.xm-ticker div,.xm-row div,.xm-hero div,header:after{animation:none}}
+.xm-credits{margin:6px auto 0;display:inline-block;font:400 14px/1.6 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#fde68a}
+.xm-credits b{font-weight:400;color:#fff}
+@media (prefers-reduced-motion:reduce){.xm-ticker div,.xm-row div,header:after{animation:none}}
 """
 
-_NAMES = ["Phanindra", "Tomi", "Alex", "nerdconf", "Merry Shipmas", "Santa", "Rudolph", "Mrs. Claus",
-          "Frosty", "Fetch.ai", "ASI:One", "Namma Bengaluru"]
-_GLYPH = ["✦", "❄", "★", "🎄"]
+_NAMES = ["Phanindra", "Tomi", "Alex", "nerdconf", "Merry Shipmas", "Fetch.ai", "ASI:One", "Namma Bengaluru"]
 
 
-def _wall_row(cls: str, names: list[str], secs: int, rev: bool) -> str:
-    seq = "".join(f"<span>{n}</span><i>{_GLYPH[k % len(_GLYPH)]}</i>" for k, n in enumerate(names))
-    return (f'<div class="xm-row{" rev" if rev else ""}" style="--d:{secs}s"><div class="{cls}">'
-            + seq * 3 + seq * 3 + "</div></div>")
+def _wall_row(top: str, names: list[str], rev: bool) -> str:
+    seq = "".join(f"<span>{n}</span><i>✦</i>" for n in names)
+    return f'<div class="xm-row{" rev" if rev else ""}" style="top:{top}"><div>' + seq * 8 + "</div></div>"
 
 
-def _rot(k: int) -> list[str]:
-    return _NAMES[k:] + _NAMES[:k]
-
-
-THEME_WALL = '<div class="xm-wall" aria-hidden="true">' + "".join((
-    _wall_row("xm-o", _rot(0), 90, False),
-    _wall_row("xm-g xm-serif", ["Phanindra", "Tomi", "Alex", "nerdconf"], 70, True),
-    _wall_row("xm-r", _rot(4), 110, False),
-    _wall_row("xm-s", _rot(8), 80, True),
-    _wall_row("xm-o xm-serif", _rot(2), 100, False),
-    _wall_row("xm-g", ["Merry Shipmas", "Phanindra", "Tomi", "Alex"], 85, True),
-)) + "</div>"
+THEME_WALL = ('<div class="xm-wall" aria-hidden="true">'
+              + _wall_row("34%", _NAMES, False) + _wall_row("78%", _NAMES[3:] + _NAMES[:3], True) + "</div>")
 
 THEME_TOP = """<div class="xm-ticker" aria-label="Credits"><div>""" + "".join(
     f"<span>{t}</span>" for t in (
-        "🎄 Merry Shipmas 2026", "🎅 Built by Phanindra", "✨ A nerdconf hackathon", "🙌 Shout-out to Tomi & Alex",
-        "🏙️ CityPulse: Bengaluru civic issues, merged and ranked", "🤖 Powered by Fetch.ai uAgents + ASI:One",
-        "📣 Report a pothole, garbage or a dark streetlight below", "🎁 Happy holidays, Namma Bengaluru")) * 2 + "</div></div>" + THEME_WALL + (
-    '<div class="xm-hero" aria-label="Credits: Phanindra, Tomi, Alex, nerdconf"><div>'
-    + "".join(f"<span>{n}</span><i>✦</i>" for n in ("Phanindra", "Tomi", "Alex", "nerdconf", "Merry Shipmas 2026")) * 6
-    + "</div></div>")
+        "Merry Shipmas 2026", "Built by Phanindra", "A nerdconf hackathon", "With thanks to Tomi &amp; Alex",
+        "CityPulse: Bengaluru civic issues, merged and ranked", "Powered by Fetch.ai uAgents and ASI:One",
+        "Happy holidays, Namma Bengaluru")) * 4 + "</div></div>" + THEME_WALL + (
+    '<div class="xm-hero"><div class="n"><b>Phanindra</b><em>✦</em><b>Tomi</b><em>✦</em><b>Alex</b></div>'
+    "<small>nerdconf · Merry Shipmas 2026</small></div>")
 
-THEME_FOOT = """<div class="xm-credits">🎄 Merry Shipmas 2026 · <b>Built by Phanindra</b> · with Tomi &amp; Alex
-· a nerdconf hackathon · Fetch.ai · ASI:One · Gemini</div>"""
+THEME_FOOT = """<div class="xm-credits">Merry Shipmas 2026 · <b>Built by Phanindra</b> · with thanks to Tomi &amp; Alex
+· a nerdconf hackathon</div>"""
 
 HEAD = HEAD.replace("</style>", THEME_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
 HEAD = HEAD.replace("Not an official GBA service.</p>",
