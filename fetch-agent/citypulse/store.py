@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import math
 import sqlite3
 import threading
@@ -119,18 +120,26 @@ class _Conn:
 
 def _open():
     global _backend
+    _backend = ""
     Path(_db_path()).parent.mkdir(parents=True, exist_ok=True)
+    raw = None
     if config.TURSO_DATABASE_URL:
-        import libsql  # pip install libsql
+        try:
+            import libsql  # pip install libsql
 
-        raw = libsql.connect(_db_path(), sync_url=config.TURSO_DATABASE_URL,
-                             auth_token=config.TURSO_AUTH_TOKEN)
-        raw.sync()
-        _backend = "turso"
-    else:
+            raw = libsql.connect(_db_path(), sync_url=config.TURSO_DATABASE_URL,
+                                 auth_token=config.TURSO_AUTH_TOKEN)
+            raw.sync()
+            _backend = "turso"
+        except Exception as exc:
+            # Keep the agent online even if Turso is misconfigured; /api/health shows it.
+            logging.getLogger("citypulse.store").error("Turso connect failed, using local SQLite: %s", exc)
+            raw = None
+            _backend = "sqlite (turso failed)"
+    if raw is None:
         raw = sqlite3.connect(_db_path(), timeout=10, check_same_thread=False)
         raw.execute("PRAGMA journal_mode=WAL")
-        _backend = "sqlite"
+        _backend = _backend or "sqlite"
     raw.executescript(SCHEMA)
     if not raw.execute("SELECT 1 FROM sqlite_sequence WHERE name='incidents'").fetchone():
         raw.execute("INSERT INTO sqlite_sequence(name, seq) VALUES ('incidents', ?)", (FIRST_INCIDENT_ID - 1,))
