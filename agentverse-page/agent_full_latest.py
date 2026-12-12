@@ -661,6 +661,11 @@ HELP = (f"### 🏙️ {AGENT_NAME} · Bengaluru's civic issue agent\n\n"
         "me too CP-1001 · filed CP-1001 ticket-no · fixed CP-1001\n\n"
         "👇 **Or use the buttons:** type what and where, then tap the issue type.\n\n")
 _MENTION_RE = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
+_ABOUT_RE = re.compile(
+    r"\b(what (?:can|do|did|will) you do|what (?:are|were) you (?:created|built|made|designed|meant|here|for)|"
+    r"who (?:are|made|built) you|tell me (?:about|what) you|about (?:you|yourself|citypulse)|"
+    r"what(?:'s| is) (?:this|citypulse)|how (?:does (?:this|it|citypulse) work|do (?:you|i) (?:work|use|report))|"
+    r"introduce yourself|your purpose|what are your (?:features|capabilities)|how to use|commands)\b", re.I)
 _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
 
 
@@ -703,6 +708,10 @@ def report(text, image_url, sender, started):
     geo = geocode(text, budget=5.0)
     cls = classify(text, image_url, budget=max(2.0, 12.0 - (time.monotonic() - started)))
     emoji, label = CATEGORY_LABEL[cls["category"]]
+    if not geo["ok"] and cls["category"] == "other" and not image_url:
+        # Not a place and not an issue type: probably a question or small talk, so show what I do.
+        _set_card(help_card())
+        return HELP + f"[🗺️ **Open the live map**]({_base_url()}/) · [📣 **Report on the web**]({_base_url()}/#report)"
     if not geo["ok"]:
         return (f"🏙️ **{AGENT_NAME}**\n\nI understood: {emoji} {label}, but I couldn't pin “{geo['place'] or 'that place'}” "
                 "on the map.\n\nReply with a landmark and area, like _near Forum Mall, Koramangala_, "
@@ -837,7 +846,8 @@ def run_task(user_text, image_url=None, sender=""):
     if click:
         text = click
     low = text.lower()
-    if low in ("", "help", "hi", "hello", "start", "?", "menu") and not image_url:
+    if not image_url and (low.strip(" !.?") in ("", "help", "hi", "hello", "hey", "start", "menu", "hii", "namaste")
+                          or (_ABOUT_RE.search(text) and not re.search(r"CP-?\d", text, re.I))):
         _set_card(help_card())
         return HELP + f"[🗺️ **Open the live map**]({_base_url()}/) · [📣 **Report on the web**]({_base_url()}/#report)"
     if not _secret("TURSO_DATABASE_URL"):
