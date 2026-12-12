@@ -66,6 +66,8 @@ FIRST_INCIDENT_ID = 1001  # shows as CP-1001
 #   - Turso via libsql embedded replica when TURSO_DATABASE_URL is set: reads come from a
 #     local copy, writes go to Turso, so reports survive Render free-tier restarts.
 _lock = threading.RLock()
+SYNC_EVERY_S = 15
+_sync_state = {"t": 0.0}
 _con = None
 _backend = ""
 
@@ -153,6 +155,14 @@ def connect():
     with _lock:
         if _con is None:
             _con = _open()
+            _sync_state["t"] = time.time()
+        elif _backend == "turso" and time.time() - _sync_state["t"] > SYNC_EVERY_S:
+            # The Agentverse-hosted agent writes to Turso directly; pull its rows into our replica.
+            _sync_state["t"] = time.time()
+            try:
+                _con.sync()
+            except Exception as exc:
+                logging.getLogger("citypulse.store").warning("turso sync failed: %s", exc)
         try:
             yield _Conn(_con)
             _con.commit()

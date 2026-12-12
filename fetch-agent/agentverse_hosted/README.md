@@ -1,33 +1,36 @@
-# CityPulse, hosted on Agentverse
+# CityPulse on Agentverse (hosted agent)
 
-A second CityPulse agent that lives in Agentverse's own code editor. It is a thin relay:
-it acknowledges the message, passes the text and photo link to the CityPulse web service on
-Render (`POST /api/agent-chat`), and sends back the same reply card. Same backend and database
-as the mailbox agent `@citypulse-blr`, so reports from both agents merge.
+Two files here. Use **`agent_full.py`**.
 
-The mailbox agent (`@citypulse-blr`, its seed and mailbox) is not touched by any of this.
+| File | What it is |
+|---|---|
+| `agent_full.py` | **Full CityPulse inside Agentverse.** Photo reading (Gemini), place lookup, merging, priority, routing and the complaint all run in the hosted agent. Saves to the same Turso database as the web map, over HTTP. Works even when Render is asleep. |
+| `agent.py` | Thin relay to Render's `/api/agent-chat` (needs `CITYPULSE_AGENT_KEY` on both sides). Backup option. |
 
-## Setup (about 10 minutes)
+The mailbox agent `@citypulse-blr` (Render, its seed and mailbox) is not touched by either.
 
-1. **Make a shared key.** Any long random string, for example
-   `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
-2. **Render:** citypulse service → Environment → add `CITYPULSE_AGENT_KEY` = that key → Save
-   (redeploys). Until it is set, `/api/agent-chat` answers 403.
-3. **Agentverse:** Agents → Launch an Agent → Blank agent (hosted). Name it e.g. `CityPulse Hosted`.
-4. Open the agent's code editor, replace `agent.py` with the contents of `agent.py` in this folder,
-   and save.
-5. Agent page → **Secrets** → add `CITYPULSE_AGENT_KEY` with the same key.
-6. Start the agent. Copy the profile setup from the main agent: README, avatar, banner, keywords,
-   3 starter prompts, and a handle like `@citypulse-blr-hosted`.
-7. Test on ASI:One with the new handle: a text report, a photo report, `status near Indiranagar`,
-   and `CP-1001`. Each should answer within 20 s.
+## Setup for agent_full.py (about 10 minutes)
 
-## Notes
+1. Agentverse → **Agents → Launch an Agent → Blank agent** (hosted). Name: `CityPulse Hosted`.
+2. Open the code editor, replace everything in `agent.py` with the contents of `agent_full.py`, save.
+3. Agent page → **Secrets**, add (copy the values from Render → citypulse → Environment):
+   - `TURSO_DATABASE_URL`
+   - `TURSO_AUTH_TOKEN`
+   - `GEMINI_API_KEY`
+   - `CITYPULSE_REPORTER_SALT` (same value as Render, so one person reporting through both agents merges)
+   - optional: `MS_PROJECT_ID`, `MS_INGEST_KEY` (usage counter), `PUBLIC_BASE_URL` (defaults to the Render map)
+4. **Start** the agent and check the logs for errors.
+5. Copy the profile from the main agent: README, avatar, banner, keywords, 3 starter prompts,
+   handle such as `@citypulse-blr-hosted`.
+6. Test on ASI:One with the new handle: a text report, a photo report, `status near Indiranagar`,
+   `CP-1001`. Each should answer within 20 s, and new reports should appear on the web map within
+   about 15 s (Render re-syncs from Turso every 15 s).
 
-- If Render is asleep (free tier, no UptimeRobot ping), the call times out after 17 s and the
-  agent replies "CityPulse is waking up, please send again in about 30 seconds".
-- Unverified: how hosted code reads secrets. `agent.py` tries a global variable named like the
-  secret first, then the environment. If you see "missing key" in replies, check the Secrets tab
-  and the agent logs.
-- Telemetry: the Render side pings Merry Shipmas usage with the real ASI:One sender, as the
-  mailbox agent does.
+## Differences from the mailbox agent
+
+- No map picture inside the reply (Agentverse has no image library); the live map link is there.
+- No ward boundaries file: the card shows the OpenStreetMap locality as the ward.
+- Place lookup and photo reading run one after the other (no threads in hosted code), so a photo
+  report takes a few seconds longer.
+- Unverified guess: how hosted code reads secrets. The code tries a global named like the secret,
+  then the environment. If replies say "isn't configured", check the Secrets tab and the logs.

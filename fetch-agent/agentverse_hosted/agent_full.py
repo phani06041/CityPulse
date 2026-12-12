@@ -1,0 +1,683 @@
+"""
+CityPulse, fully hosted on Agentverse: paste this whole file into a hosted agent's agent.py.
+
+Everything runs here: photo reading (Gemini free tier), finding the place (landmarks +
+OpenStreetMap Nominatim), duplicate merging (same issue within 75 m in 30 days), priority,
+department routing and the ready-to-file complaint. Reports are saved to the same Turso
+database as the web map, over Turso's HTTP API, so they show up on the public map too.
+It does not need the Render service to answer.
+
+Agent Secrets to add on Agentverse (Agent page -> Secrets), same values as on Render:
+    TURSO_DATABASE_URL       libsql://citypulse-....turso.io
+    TURSO_AUTH_TOKEN
+    GEMINI_API_KEY           optional; without it, keyword rules classify the issue
+    CITYPULSE_REPORTER_SALT  same as Render, so a person reporting through both agents merges
+Optional: GEMINI_MODEL (default gemini-3.5-flash-lite), PUBLIC_BASE_URL (map site),
+          MS_PROJECT_ID + MS_INGEST_KEY (Merry Shipmas usage telemetry).
+
+Logic mirrors fetch-agent/citypulse/ in the CityPulse repo. Keep the two in step.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import math
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import requests
+from uagents import Context, Protocol
+from uagents_core.contrib.protocols.chat import (
+    ChatAcknowledgement,
+    ChatMessage,
+    EndSessionContent,
+    MetadataContent,
+    ResourceContent,
+    StartSessionContent,
+    TextContent,
+    chat_protocol_spec,
+)
+
+AGENT_NAME = "CityPulse"
+IST = timezone(timedelta(hours=5, minutes=30))
+DEDUPE_RADIUS_M = 75.0
+DEDUPE_WINDOW_DAYS = 30.0
+FIRST_INCIDENT_ID = 1001
+BLR_VIEWBOX = "77.37,13.18,77.85,12.73"
+
+
+def _secret(name, default=""):
+    # GUESS: Agentverse exposes secrets either as globals named like the secret or as env vars.
+    value = globals().get(name)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return (os.getenv(name) or default).strip()
+
+
+def _base_url():
+    raw = _secret("PUBLIC_BASE_URL", "https://citypulse-hk4q.onrender.com")
+    urls = re.findall(r"https?://[^\s\"']+?(?=https?://|$|\s)", raw)
+    return (urls[-1] if urls else "https://citypulse-hk4q.onrender.com").rstrip("/")
+
+
+# ============================ Turso over HTTP ============================
+
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, lat REAL NOT NULL,
+        lon REAL NOT NULL, place TEXT, address TEXT, ward_name TEXT, ward_no TEXT, corporation TEXT,
+        severity INTEGER NOT NULL, short_description TEXT, first_seen REAL NOT NULL,
+        last_seen REAL NOT NULL, report_count INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'open', recurring_count INTEGER NOT NULL DEFAULT 0,
+        priority_score REAL, priority_level TEXT, department TEXT, complaint TEXT,
+        is_demo INTEGER NOT NULL DEFAULT 0)""",
+    "CREATE INDEX IF NOT EXISTS idx_inc_cat_seen ON incidents(category, last_seen)",
+    """CREATE TABLE IF NOT EXISTS reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id INTEGER NOT NULL REFERENCES incidents(id),
+        ts REAL NOT NULL, text TEXT, image_url TEXT, severity INTEGER, reporter_hash TEXT, classifier TEXT)""",
+    "CREATE INDEX IF NOT EXISTS idx_rep_inc ON reports(incident_id)",
+    "CREATE TABLE IF NOT EXISTS geocache (q TEXT PRIMARY KEY, result TEXT NOT NULL, ts REAL NOT NULL)",
+]
+
+
+def _arg(v):
+    if v is None:
+        return {"type": "null"}
+    if isinstance(v, bool):
+        return {"type": "integer", "value": str(int(v))}
+    if isinstance(v, int):
+        return {"type": "integer", "value": str(v)}
+    if isinstance(v, float):
+        return {"type": "float", "value": v}
+    return {"type": "text", "value": str(v)}
+
+
+def _val(cell):
+    t, v = cell.get("type"), cell.get("value")
+    if t == "integer":
+        return int(v)
+    if t == "float":
+        return float(v)
+    if t == "null":
+        return None
+    if t == "blob":
+        return base64.b64decode(cell.get("base64", ""))
+    return v
+
+
+def db(statements):
+    """Run [(sql, args), ...] in one HTTP request. Returns [{'rows': [dict], 'lastrowid': int}]."""
+    url = re.sub(r"^(libsql|turso|wss?)://", "https://", _secret("TURSO_DATABASE_URL")).rstrip("/")
+    reqs = [{"type": "execute", "stmt": {"sql": sql, "args": [_arg(a) for a in args]}} for sql, args in statements]
+    r = requests.post(f"{url}/v2/pipeline", timeout=8,
+                      headers={"Authorization": f"Bearer {_secret('TURSO_AUTH_TOKEN')}"},
+                      json={"requests": reqs + [{"type": "close"}]})
+    r.raise_for_status()
+    out = []
+    for res in r.json().get("results", [])[: len(reqs)]:
+        if res.get("type") != "ok":
+            raise RuntimeError(f"turso error: {res.get('error')}")
+        result = res["response"]["result"]
+        cols = [c["name"] for c in result.get("cols", [])]
+        rows = [dict(zip(cols, [_val(c) for c in row])) for row in result.get("rows", [])]
+        rid = result.get("last_insert_rowid")
+        out.append({"rows": rows, "lastrowid": int(rid) if rid not in (None, "") else None})
+    return out
+
+
+def q(sql, *args):
+    return db([(sql, args)])[0]["rows"]
+
+
+def ensure_schema():
+    db([(s, ()) for s in SCHEMA])
+    if not q("SELECT 1 AS x FROM sqlite_sequence WHERE name='incidents'"):
+        q("INSERT INTO sqlite_sequence(name, seq) VALUES ('incidents', ?)", FIRST_INCIDENT_ID - 1)
+
+
+def code(incident_id):
+    return f"CP-{incident_id}"
+
+
+def hash_reporter(sender):
+    salt = _secret("CITYPULSE_REPORTER_SALT", "citypulse-dev-salt")
+    return "r_" + hmac.new(salt.encode(), sender.encode(), hashlib.sha256).hexdigest()[:16] if sender else ""
+
+
+def haversine_m(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371000.0 * math.asin(math.sqrt(a))
+
+
+# ============================ classification ============================
+
+CATEGORY_LABEL = {
+    "pothole": ("🕳️", "Pothole"), "garbage": ("🗑️", "Garbage"), "streetlight": ("💡", "Streetlight out"),
+    "waterlogging": ("🌊", "Waterlogging / drain"), "footpath": ("🚶", "Broken footpath"),
+    "other": ("⚠️", "Civic issue"),
+}
+_KEYWORDS = [
+    ("pothole", ("pothole", "potholes", "big hole", "huge hole", "deep hole", "hole in the road", "crater",
+                 "road damage", "broken road", "road caved", "gundi")),
+    ("garbage", ("garbage", "trash", "waste", "dump", "litter", "kasa", "debris", "rubbish", "black spot")),
+    ("streetlight", ("streetlight", "street light", "lamp post", "no light", "dark stretch", "light not working",
+                     "lights off")),
+    ("waterlogging", ("waterlog", "flooded", "flooding", "drain", "overflow", "stagnant water", "sewage", "manhole")),
+    ("footpath", ("footpath", "pavement", "sidewalk", "slab missing", "broken slab")),
+]
+_SEV_UP = ("huge", "large", "deep", "dangerous", "accident", "fell", "injur", "swerv", "massive", "school",
+           "hospital", "children", "days", "weeks", "stink", "blocking", "entire")
+_SEV_DOWN = ("small", "minor", "slight")
+PROMPT = (
+    "You are triaging a citizen photo of a civic problem in Bengaluru. Reply with ONLY a JSON object, no prose: "
+    '{"category": one of ["pothole","garbage","streetlight","waterlogging","footpath","other"], '
+    '"severity": integer 1-5 (5 = immediate safety risk), '
+    '"short_description": one factual sentence under 20 words about what is visible, '
+    '"is_civic_issue": true/false}. Citizen\'s note: '
+)
+
+
+def keyword_classify(text):
+    t = (text or "").lower()
+    cat = next((c for c, words in _KEYWORDS if any(w in t for w in words)), "other")
+    sev = 3 + min(2, sum(1 for w in _SEV_UP if w in t)) - (1 if any(w in t for w in _SEV_DOWN) else 0)
+    return {"category": cat, "severity": max(1, min(5, sev)), "short_description": "", "model": None}
+
+
+def classify(text, image_url, budget=9.0):
+    fallback = keyword_classify(text)
+    key = _secret("GEMINI_API_KEY")
+    if not key or not (image_url or fallback["category"] == "other"):
+        return fallback
+    model = _secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    started = time.monotonic()
+    try:
+        parts = [{"text": (PROMPT if image_url else PROMPT.replace("citizen photo", "citizen message"))
+                  + (text or "(none)")}]
+        if image_url:
+            img = requests.get(image_url, timeout=4)
+            img.raise_for_status()
+            if len(img.content) > 6 * 1024 * 1024:
+                raise ValueError("image too large")
+            mime = img.headers.get("content-type", "image/jpeg").split(";")[0]
+            parts.append({"inline_data": {"mime_type": mime if mime.startswith("image/") else "image/jpeg",
+                                          "data": base64.b64encode(img.content).decode()}})
+        left = max(1.0, budget - (time.monotonic() - started))
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                          headers={"x-goog-api-key": key}, timeout=left,
+                          json={"contents": [{"role": "user", "parts": parts}],
+                                "generationConfig": {"temperature": 0, "maxOutputTokens": 256,
+                                                     "responseMimeType": "application/json"}})
+        r.raise_for_status()
+        cand = (r.json().get("candidates") or [{}])[0]
+        raw_text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []))
+        m = re.search(r"\{.*\}", raw_text, re.S)
+        raw = json.loads(m.group(0)) if m else None
+    except Exception:
+        return fallback
+    if not raw:
+        return fallback
+    cat = str(raw.get("category", "")).lower().strip()
+    try:
+        sev = int(round(float(raw.get("severity", fallback["severity"]))))
+    except (TypeError, ValueError):
+        sev = fallback["severity"]
+    return {"category": cat if cat in CATEGORY_LABEL else fallback["category"], "severity": max(1, min(5, sev)),
+            "short_description": str(raw.get("short_description") or "").strip()[:200],
+            "is_civic_issue": bool(raw.get("is_civic_issue", True)),
+            "source": "vision" if image_url else "text-llm", "model": f"gemini-flash ({model})"}
+
+
+# ============================ places ============================
+
+_PREP_RE = re.compile(r"\b(near|at|on|in front of|in|opposite|opp\.?|behind|outside|beside|next to|around|along|off)"
+                      r"\s+(?:the\s+)?", re.I)
+_COORD_RE = re.compile(r"(1[23]\.\d{3,})\s*,\s*(77\.\d{3,})")
+_LANDMARK_WORDS = re.compile(r"\b(bridge|flyover|signal|junction|circle|cross|main|stop|bus stop|metro station|metro|"
+                             r"underpass|gate|corner|area|layout|stage|phase|block|sector|\d+(?:st|nd|rd|th))\b", re.I)
+_ISSUE_WORDS = re.compile(r"\b(pothole|potholes|hole|holes|crater|garbage|trash|waste|dump|pile|heap|streetlight|"
+                          r"street light|light|lights|water|logging|waterlogging|drain|footpath|huge|big|large|deep|"
+                          r"small|dangerous|broken|there is|there's|a|an|the|is|are|was|very|really)\b", re.I)
+_NOISE_RE = re.compile(r"\b(see|check|pls|please|plz|attached|photo|photos|pic|pics|picture|image|img|video|urgent|"
+                       r"asap|help|fix|thanks|thank you)\b", re.I)
+_CLAUSE_WORDS = {"since", "for", "from", "till", "until", "today", "yesterday", "every", "when", "where", "which",
+                 "and", "but", "so", "because", "causing", "with"}
+_PLACE_ING = {"ring", "building", "wing", "king", "spring", "crossing", "parking", "landing", "bed"}
+_NOT_PLACE = {"traffic", "night", "morning", "evening", "rain", "days", "weeks", "months", "front", "middle", "road",
+              "the road", "area", "here", "there", "it", "this"}
+_ALIASES = [
+    (("silk board",), "Central Silk Board Junction", 12.9177, 77.6238, "HSR Layout"),
+    (("marathahalli bridge", "marathahalli flyover"), "Marathahalli Bridge", 12.9569, 77.7011, "Marathahalli"),
+    (("tin factory",), "Tin Factory", 12.9969, 77.6710, "KR Puram"),
+    (("kr puram", "k r puram", "krishnarajapuram"), "KR Puram", 13.0010, 77.6780, "KR Puram"),
+    (("hebbal flyover", "hebbal"), "Hebbal Flyover", 13.0358, 77.5970, "Hebbal"),
+    (("majestic", "kempegowda bus"), "Majestic (Kempegowda Bus Station)", 12.9767, 77.5713, "Gandhi Nagar"),
+    (("bellandur",), "Bellandur", 12.9260, 77.6762, "Bellandur"),
+    (("sony world",), "Sony World Signal, Koramangala", 12.9367, 77.6267, "Koramangala"),
+    (("forum mall",), "Forum Mall, Koramangala", 12.9346, 77.6113, "Koramangala"),
+    (("domlur flyover", "domlur"), "Domlur", 12.9610, 77.6387, "Domlur"),
+    (("electronic city", "e-city", "ecity"), "Electronic City", 12.8452, 77.6602, "Electronic City"),
+    (("bda complex", "hsr bda"), "BDA Complex, HSR Layout", 12.9116, 77.6389, "HSR Layout"),
+]
+
+
+def _clean_phrase(seg):
+    seg = re.sub(r"<[^>]*>|[^\w\s.,'&/#-]", " ", seg)
+    seg = re.sub(r"\s+", " ", _ISSUE_WORDS.sub(" ", _NOISE_RE.sub(" ", seg))).strip(" ,.'\"-")
+    if not seg or seg.lower() in _NOT_PLACE:
+        return ""
+    words = seg.split()
+    for k, w in enumerate(words):
+        lw = w.lower().strip(",.")
+        if lw in _CLAUSE_WORDS or (w.islower() and lw.endswith(("ing", "ed")) and lw not in _PLACE_ING):
+            seg = " ".join(words[:k]).strip(" ,.")
+            break
+    if not seg or seg.lower() in _NOT_PLACE or (len(seg.split()) == 1 and seg.islower() and len(seg) < 4):
+        return ""
+    return seg
+
+
+def extract_places(text):
+    t = _COORD_RE.sub(" ", (text or "").split("\n")[0])
+    t = re.split(r"(?<!\bSt)(?<!\bDr)(?<!\bNo)(?<!\bOpp)(?<!\bopp)\.\s+|[;!?]", t)[0]
+    parts = _PREP_RE.split(t)
+    if len(parts) == 1:
+        return [x for x in (_clean_phrase(s) for s in t.split(",")) if x][:2]
+    phrases = []
+    for i in range(2, len(parts), 2):
+        segs = parts[i].split(",")
+        first = _clean_phrase(segs[0])
+        if first:
+            phrases.append(first)
+        for extra in segs[1:]:
+            if any(w.islower() and w.endswith(("ing", "ed")) and w not in _PLACE_ING for w in extra.split()):
+                break
+            c = _clean_phrase(extra)
+            if c and len(c.split()) <= 4:
+                phrases.append(c)
+            else:
+                break
+    seen, out = set(), []
+    for p in phrases:
+        if p.lower() not in seen:
+            seen.add(p.lower())
+            out.append(p[:80])
+    return out[:3]
+
+
+def _simplify(p):
+    return re.sub(r"(\s+\d+)+$", "", re.sub(r"\s+", " ", _LANDMARK_WORDS.sub(" ", p)).strip(" ,"))
+
+
+def _candidates(phrases):
+    if not phrases:
+        return []
+    last, area = phrases[-1], _simplify(phrases[-1])
+    cands = [", ".join(phrases), last]
+    if len(phrases) > 1 and area:
+        cands.append(f"{phrases[0]}, {area}")
+    if area:
+        cands.append(area)
+    if len(phrases) > 1:
+        cands.append(_simplify(phrases[0]) or phrases[0])
+    seen, out = set(), []
+    for c in cands:
+        if c and c.lower() not in seen:
+            seen.add(c.lower())
+            out.append(c)
+    return out[:4]
+
+
+def alias_lookup(text):
+    low = " " + re.sub(r"[^a-z0-9]+", " ", (text or "").lower()) + " "
+    for words, name, lat, lon, loc in _ALIASES:
+        if any(f" {w} " in low for w in words):
+            return {"lat": lat, "lon": lon, "locality": loc, "road": "", "place": name}
+    return None
+
+
+def _nominatim(query):
+    r = requests.get("https://nominatim.openstreetmap.org/search", timeout=4,
+                     params={"q": f"{query}, Bengaluru", "format": "jsonv2", "limit": 1, "addressdetails": 1,
+                             "countrycodes": "in", "viewbox": BLR_VIEWBOX, "bounded": 1},
+                     headers={"User-Agent": f"CityPulse/0.1 (+{_base_url()})", "Accept-Language": "en"})
+    r.raise_for_status()
+    rows = r.json()
+    if not rows:
+        return None
+    addr = rows[0].get("address") or {}
+    return {"lat": float(rows[0]["lat"]), "lon": float(rows[0]["lon"]),
+            "locality": addr.get("suburb") or addr.get("neighbourhood") or addr.get("city_district")
+            or addr.get("quarter") or addr.get("road") or "", "road": addr.get("road", "")}
+
+
+def geocode(text, budget=7.0):
+    started = time.monotonic()
+    phrases = extract_places(text)
+    place = ", ".join(phrases)[:120]
+    base = {"ok": False, "place": place, "lat": None, "lon": None, "locality": "", "road": ""}
+    m = _COORD_RE.search(text or "")
+    if m:
+        base.update(ok=True, lat=float(m.group(1)), lon=float(m.group(2)))
+        return base
+    hit = alias_lookup(place) or alias_lookup(text)
+    if hit:
+        if place and len(place) > len(hit["place"]) and alias_lookup(place):
+            hit["place"] = place
+        base.update(hit, ok=True)
+        return base
+    try:
+        for i, qry in enumerate(_candidates(phrases)):
+            if time.monotonic() - started > budget:
+                break
+            cached = q("SELECT result FROM geocache WHERE q=?", qry.lower())
+            if cached:
+                found = json.loads(cached[0]["result"]) or None
+            else:
+                if i:
+                    time.sleep(1.05)  # Nominatim: max 1 request per second
+                found = _nominatim(qry)
+                q("INSERT OR REPLACE INTO geocache(q, result, ts) VALUES (?,?,?)", qry.lower(),
+                  json.dumps(found or {}), time.time())
+            if found:
+                base.update(found, ok=True)
+                break
+    except Exception:
+        pass
+    return base
+
+
+# ============================ priority, routing, complaint ============================
+
+SENSITIVE = ("school", "hospital", "junction", "signal", "metro", "bus stop", "college", "anganwadi", "ambulance",
+             "children", "kids", "elderly", "underpass", "flyover")
+DEPARTMENTS = {"pothole": "Road Infrastructure (Engineering)", "footpath": "Road Infrastructure (Engineering)",
+               "garbage": "Solid Waste Management (BSWML)", "streetlight": "Electrical",
+               "waterlogging": "Storm Water Drains", "other": "Ward Office (general)"}
+_ACTIONS = {"pothole": "repair", "footpath": "repair", "garbage": "clearance", "streetlight": "repair of the light",
+            "waterlogging": "drain clearing", "other": "inspection"}
+_RISK = {"pothole": "Safety risk for two-wheelers, especially at night.",
+         "footpath": "Pedestrians are forced onto the road.", "garbage": "Health and hygiene risk for residents.",
+         "streetlight": "Dark stretch is a safety risk after sunset.",
+         "waterlogging": "Blocks traffic and risks mosquito breeding.", "other": "Affects residents and road users."}
+
+
+def score(severity, report_count, first_seen, last_seen, texts, recurring_count=0, now=None):
+    now = now or time.time()
+    parts = [(f"severity {severity}/5", severity * 8.0)]
+    if report_count > 1:
+        parts.append((f"{report_count} reports", min(report_count - 1, 6) * 6.0))
+    age_days = (now - first_seen) / 86400
+    if report_count > 1 and age_days >= 7:
+        parts.append((f"open {int(age_days)} days", min(age_days, 30) / 3))
+    if now - last_seen <= 3 * 86400:
+        parts.append(("reported in last 3 days", 5.0))
+    blob = " ".join(texts).lower()
+    hit = next((w for w in SENSITIVE if w in blob), None)
+    if hit:
+        parts.append((f"near {hit}", 8.0))
+    if recurring_count:
+        parts.append(("came back after a fix", 10.0))
+    total = round(sum(p for _, p in parts), 1)
+    level = next(n for c, n in [(60, "CRITICAL"), (45, "HIGH"), (25, "MEDIUM"), (0, "LOW")] if total >= c)
+    return total, level, [r for r, _ in parts]
+
+
+def route(category, corporation=""):
+    dept = DEPARTMENTS.get(category, DEPARTMENTS["other"])
+    if corporation:
+        return f"{corporation if 'corporation' in corporation.lower() else corporation + ' City Corporation'} · {dept}"
+    return f"GBA · {dept}"
+
+
+def _date(ts):
+    return datetime.fromtimestamp(ts, IST).strftime("%-d %b")
+
+
+def _ago(ts, now):
+    days = int((now - ts) // 86400)
+    return "today" if days <= 0 else ("yesterday" if days == 1 else f"{days} days ago")
+
+
+def _ward_label(inc):
+    if inc.get("ward_no") and inc.get("ward_name"):
+        return f"Ward {inc['ward_no']} ({inc['ward_name']})"
+    return f"{inc['ward_name']} ward" if inc.get("ward_name") else ""
+
+
+def _complaint(inc, note=""):
+    cat = inc["category"]
+    where, road, ward = inc.get("place") or "the reported location", inc.get("address") or "", _ward_label(inc)
+    loc = ", ".join(x for x in (where, road if road and road.lower() not in where.lower() else "", ward) if x)
+    n = inc["report_count"]
+    urgent = "urgent " if inc.get("priority_level") in ("HIGH", "CRITICAL") else ""
+    desc = (inc.get("short_description") or CATEGORY_LABEL[cat][1]).rstrip(".")
+    note = re.sub(r"\bat\s+(?=1[23]\.\d)", "", note or "")
+    note = re.sub(r"\s+", " ", _COORD_RE.sub("", note)).strip(" ,.")
+    quoted = f" Citizen's note: “{note[:160]}”." if note and not inc.get("short_description") else ""
+    return (f"{desc} at {loc}.{quoted} Reported by {'1 citizen' if n == 1 else f'{n} citizens'} since "
+            f"{_date(inc['first_seen'])} (lat {inc['lat']:.5f}, lon {inc['lon']:.5f}). {_RISK[cat]} "
+            f"Request {urgent}{_ACTIONS[cat]}. Ref: {code(inc['id'])}.")
+
+
+def _footer(cls, started):
+    return (f"`agent: {AGENT_NAME} (Agentverse) | classifier: {(cls or {}).get('model') or 'keyword-rules'} | "
+            f"latency: {int((time.monotonic() - started) * 1000)} ms`")
+
+
+def _card(inc, merged, already, reasons, now, footer, view=False):
+    emoji, label = CATEGORY_LABEL[inc["category"]]
+    n = inc["report_count"]
+    ward = _ward_label(inc)
+    lines = [f"🏙️ **{AGENT_NAME} · Incident #{code(inc['id'])}**",
+             f"{emoji} {label} · Severity {inc['severity']}/5 · **{inc['priority_level']} priority**",
+             f"📍 {inc.get('place') or inc.get('address') or 'Pinned location'}{', ' + ward if ward else ''}"]
+    if view:
+        lines.append(f"👥 {n} report{'s' if n > 1 else ''} · first seen {_ago(inc['first_seen'], now)} "
+                     f"({_date(inc['first_seen'])}) · status: {inc.get('status', 'open')}")
+    elif already:
+        lines.append(f"👥 You already reported this one · {n} report{'s' if n > 1 else ''} so far")
+    elif merged:
+        lines.append(f"👥 **You're report #{n}** · first seen {_ago(inc['first_seen'], now)} "
+                     f"({_date(inc['first_seen'])})")
+    else:
+        lines.append("👥 First report here · others who report it will be merged into this incident")
+    lines += [f"🏢 Route to: {inc['department']}", f"📊 Why {inc['priority_level']}: {', '.join(reasons)}",
+              f"📝 Ready-to-file complaint:\n> {inc['complaint']}",
+              f"🗺️ Live map: {_base_url()}/incident/{code(inc['id'])}",
+              "_CityPulse prepares the complaint. File it on the GBA grievance channel; "
+              "it is not an official GBA service._", footer]
+    return "\n\n".join(lines)
+
+
+# ============================ modes ============================
+
+HELP = (f"🏙️ **{AGENT_NAME}** · Bengaluru civic issue agent\n\nSend a photo and one line, like:\n\n"
+        "- `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
+        "- `Garbage dumped opposite Forum Mall, Koramangala`\n"
+        "- `Streetlight out at 12.9352, 77.6245`\n\n"
+        "Other commands: `status near Indiranagar` · `CP-1024` to see one incident.\n\n")
+_MENTION_RE = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
+_STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
+
+
+def status_near(place_text, started):
+    geo = geocode(f"near {place_text}")
+    if not geo["ok"]:
+        return f"🏙️ **{AGENT_NAME}**\n\nI couldn't find “{place_text}” in Bengaluru. Try a well-known area or landmark."
+    d = 2000 / 111_000 * 1.2
+    rows = q("SELECT * FROM incidents WHERE status='open' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+             geo["lat"] - d, geo["lat"] + d, geo["lon"] - d, geo["lon"] + d)
+    near = sorted(((r, haversine_m(geo["lat"], geo["lon"], r["lat"], r["lon"])) for r in rows), key=lambda x: x[1])
+    near = sorted([x for x in near if x[1] <= 2000], key=lambda x: (-(x[0]["priority_score"] or 0), x[1]))[:5]
+    head = f"🏙️ **{AGENT_NAME} · Open issues within 2 km of {place_text.title()}**"
+    if not near:
+        body = "Nothing reported here yet. Send a photo and a line to be the first."
+    else:
+        body = "\n".join(
+            f"- {CATEGORY_LABEL.get(r['category'], CATEGORY_LABEL['other'])[0]} **{code(r['id'])}** "
+            f"{CATEGORY_LABEL.get(r['category'], CATEGORY_LABEL['other'])[1]} · {r['priority_level']} · "
+            f"{r['report_count']} report{'s' if r['report_count'] > 1 else ''} · {int(dist)} m · {r.get('place') or ''}"
+            for r, dist in near)
+    return f"{head}\n\n{body}\n\n🗺️ Live map: {_base_url()}/\n\n{_footer(None, started)}"
+
+
+def show_incident(iid, started):
+    rows = q("SELECT * FROM incidents WHERE id=?", iid)
+    if not rows:
+        return f"🏙️ **{AGENT_NAME}**\n\nNo incident {code(iid)} yet."
+    inc, now = rows[0], time.time()
+    texts = [r["text"] or "" for r in q("SELECT text FROM reports WHERE incident_id=?", iid)]
+    _, _, reasons = score(inc["severity"], inc["report_count"], inc["first_seen"], inc["last_seen"], texts,
+                          inc["recurring_count"], now)
+    return _card(inc, inc["report_count"] > 1, False, reasons, now, _footer(None, started), view=True)
+
+
+def report(text, image_url, sender, started):
+    # Photo reading and place lookup run one after the other here (no threads in hosted code):
+    # place first (usually fast), then the photo with whatever time is left.
+    geo = geocode(text, budget=5.0)
+    cls = classify(text, image_url, budget=max(2.0, 12.0 - (time.monotonic() - started)))
+    emoji, label = CATEGORY_LABEL[cls["category"]]
+    if not geo["ok"]:
+        return (f"🏙️ **{AGENT_NAME}**\n\nI understood: {emoji} {label}, but I couldn't pin “{geo['place'] or 'that place'}” "
+                "on the map.\n\nReply with a landmark and area, like `near Forum Mall, Koramangala`, "
+                "or paste coordinates like `12.9352, 77.6245`.\n\n" + _footer(cls, started))
+    if cls["category"] == "other" and cls.get("source") == "vision" and not cls.get("is_civic_issue", True):
+        return (f"🏙️ **{AGENT_NAME}**\n\nThis photo doesn't look like a civic issue to me. Send a photo of the pothole, "
+                "garbage, broken light or drain, with one line on where it is.\n\n" + _footer(cls, started))
+
+    lat, lon, now, rhash = geo["lat"], geo["lon"], time.time(), hash_reporter(sender)
+    place = geo.get("place") or ""
+    place = place[:1].upper() + place[1:]
+    d = DEDUPE_RADIUS_M / 111_000 * 1.5
+    rows = q("SELECT * FROM incidents WHERE category=? AND status='open' AND last_seen>=? "
+             "AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?", cls["category"],
+             now - DEDUPE_WINDOW_DAYS * 86400, lat - d, lat + d, lon - d, lon + d)
+    best = min(((r, haversine_m(lat, lon, r["lat"], r["lon"])) for r in rows), key=lambda x: x[1], default=None)
+    already = merged = False
+    if best and best[1] <= DEDUPE_RADIUS_M:
+        inc, merged = best[0], True
+        already = bool(rhash) and bool(q("SELECT 1 AS x FROM reports WHERE incident_id=? AND reporter_hash=?",
+                                         inc["id"], rhash))
+        if not already:
+            inc["report_count"] += 1
+        inc["severity"] = max(inc["severity"], cls["severity"])
+        inc["last_seen"] = now
+    else:
+        inc = {"category": cls["category"], "lat": lat, "lon": lon, "place": place, "address": geo.get("road") or "",
+               "ward_name": geo.get("locality") or "", "ward_no": "", "corporation": "", "severity": cls["severity"],
+               "short_description": cls["short_description"], "first_seen": now, "last_seen": now,
+               "report_count": 1, "status": "open", "recurring_count": 0}
+        cols = list(inc)
+        res = db([(f"INSERT INTO incidents ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                   tuple(inc[c] for c in cols))])
+        inc["id"] = res[0]["lastrowid"]
+    if not already:
+        stored = image_url if image_url and image_url.startswith(("http://", "https://")) else None
+        q("INSERT INTO reports (incident_id, ts, text, image_url, severity, reporter_hash, classifier) "
+          "VALUES (?,?,?,?,?,?,?)", inc["id"], now, text, stored, cls["severity"], rhash, cls.get("model") or "keywords")
+    texts = [r["text"] or "" for r in q("SELECT text FROM reports WHERE incident_id=? ORDER BY ts", inc["id"])]
+    inc["priority_score"], inc["priority_level"], reasons = score(
+        inc["severity"], inc["report_count"], inc["first_seen"], now, texts, inc.get("recurring_count") or 0, now)
+    inc["department"] = route(inc["category"], inc.get("corporation") or "")
+    inc["complaint"] = _complaint(inc, _MENTION_RE.sub("", next((t for t in texts if t), text)).strip())
+    q("UPDATE incidents SET report_count=?, severity=?, last_seen=?, priority_score=?, priority_level=?, "
+      "department=?, complaint=? WHERE id=?", inc["report_count"], inc["severity"], inc["last_seen"],
+      inc["priority_score"], inc["priority_level"], inc["department"], inc["complaint"], inc["id"])
+    return _card(inc, merged, already, reasons, now, _footer(cls, started))
+
+
+def run_task(user_text, image_url=None, sender=""):
+    started = time.monotonic()
+    text = _MENTION_RE.sub("", user_text or "").strip()
+    low = text.lower()
+    if low in ("", "help", "hi", "hello", "start", "?") and not image_url:
+        return HELP + f"🗺️ Live map: {_base_url()}/"
+    if not _secret("TURSO_DATABASE_URL"):
+        return f"🏙️ **{AGENT_NAME}**\n\nThis agent isn't configured yet (missing database secret)."
+    ensure_schema()
+    m = _STATUS_RE.match(text)
+    if m:
+        return status_near(m.group(1).strip(" ?."), started)
+    cm = re.search(r"CP-?(\d+)", text, re.I)
+    if cm and len(text) < 20 and not image_url:
+        return show_incident(int(cm.group(1)), started)
+    return report(text or "civic issue", image_url, sender, started)
+
+
+def _ping_telemetry(sender):
+    project, key = _secret("MS_PROJECT_ID"), _secret("MS_INGEST_KEY")
+    if not (project and key and sender):
+        return
+    digest = hmac.new(key.encode(), f"{project}:fetch:{sender}".encode(), hashlib.sha256).hexdigest()
+    try:
+        requests.post("https://app.merryshipmas.com/api/v1/public/users", timeout=3,
+                      headers={"X-MS-Ingest-Key": key},
+                      json={"project_id": project, "channel": "fetch", "hashed_person_id": f"u_{digest[:24]}"})
+    except Exception:
+        pass
+
+
+# ============================ chat protocol ============================
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _image_url(item):
+    resources = getattr(item, "resource", None)
+    for res in resources if isinstance(resources, list) else [resources]:
+        if res is None:
+            continue
+        uri = str(getattr(res, "uri", "") or "")
+        if uri.startswith(("http://", "https://")):
+            return uri
+        meta = getattr(res, "metadata", None) or {}
+        for k in ("url", "uri", "source", "image_url"):
+            v = str(meta.get(k, "") or "")
+            if v.startswith(("http://", "https://")):
+                return v
+    return None
+
+
+chat_proto = Protocol(spec=chat_protocol_spec)
+
+
+@chat_proto.on_message(ChatMessage)
+async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
+    await ctx.send(sender, ChatAcknowledgement(timestamp=_now(), acknowledged_msg_id=msg.msg_id))
+    texts, image = [], None
+    for item in msg.content:
+        if isinstance(item, StartSessionContent):
+            await ctx.send(sender, ChatMessage(timestamp=_now(), msg_id=uuid4(), content=[
+                MetadataContent(type="metadata", metadata={"attachments": "true"})]))
+        elif isinstance(item, TextContent) and item.text.strip():
+            texts.append(item.text.strip())
+        elif isinstance(item, ResourceContent) and image is None:
+            image = _image_url(item)
+    text = "\n".join(texts)
+    if not text and not image:
+        return
+    _ping_telemetry(sender)
+    try:
+        reply = run_task(text, image, sender)
+    except Exception as exc:
+        ctx.logger.error(f"CityPulse failed: {type(exc).__name__}: {exc}")
+        reply = f"🏙️ **{AGENT_NAME}**\n\nSomething went wrong on my side ({type(exc).__name__}). Please try again."
+    await ctx.send(sender, ChatMessage(timestamp=_now(), msg_id=uuid4(), content=[
+        TextContent(type="text", text=reply), EndSessionContent(type="end-session")]))
+
+
+@chat_proto.on_message(ChatAcknowledgement)
+async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
+    pass
+
+
+agent.include(chat_proto, publish_manifest=True)  # noqa: F821  (`agent` is provided by Agentverse)

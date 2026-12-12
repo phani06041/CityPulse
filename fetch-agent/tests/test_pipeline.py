@@ -469,3 +469,24 @@ def test_hosted_agent_relay(monkeypatch):
                               "sender": "agent1qjudge"}
     assert type(sent[0]).__name__ == "ChatAcknowledgement"
     assert sent[-1].content[0].text == "CARD"
+
+
+def test_turso_replica_resyncs(monkeypatch):
+    run("Pothole near Marathahalli bridge", sender="a")  # opens the real local connection
+    synced = []
+    raw = store._con
+
+    class Wrapped:
+        def __getattr__(self, name):
+            return getattr(raw, name)
+
+        def sync(self):
+            synced.append(1)
+
+    monkeypatch.setattr(store, "_con", Wrapped())
+    monkeypatch.setattr(store, "_backend", "turso")
+    monkeypatch.setitem(store._sync_state, "t", 0.0)
+    store.get_incident(1001)
+    store.get_incident(1001)
+    assert synced == [1]  # once, then not again within 15 s
+    monkeypatch.setattr(store, "_con", raw)
