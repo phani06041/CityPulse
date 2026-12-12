@@ -259,3 +259,18 @@ def test_web_report_form(monkeypatch):
         # Validation.
         assert c.post("/api/report", json={"text": "pothole", "where": ""}).status_code == 400
         assert c.post("/api/report", json={"text": "", "where": "Indiranagar"}).status_code == 400
+
+
+def test_reverse_label(monkeypatch):
+    from fastapi.testclient import TestClient
+    import web
+
+    assert geocode._short_label({"road": "Hosur Road", "suburb": "HSR Layout", "city": "Bengaluru"}) == "Hosur Road, HSR Layout"
+    assert geocode._short_label({"city": "Bengaluru"}) == "Bengaluru"
+
+    async def fake_reverse(lat, lon):
+        return "Hosur Road, HSR Layout"
+    monkeypatch.setattr(geocode, "reverse", fake_reverse)
+    with TestClient(web.app) as c:
+        assert c.get("/api/reverse?lat=12.91&lon=77.64").json()["place"] == "Hosur Road, HSR Layout"
+        assert c.get("/api/reverse?lat=40.7&lon=-74.0").json()["place"] == ""

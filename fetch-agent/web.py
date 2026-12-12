@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
-from citypulse import config, pipeline, priority, store, wards
+from citypulse import config, geocode, pipeline, priority, store, wards
 
 @asynccontextmanager
 async def _lifespan(_app):
@@ -189,6 +189,14 @@ async def web_report(body: WebReport, request: Request):
             "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False)}
 
 
+@app.get("/api/reverse")
+async def web_reverse(lat: float, lon: float):
+    """Readable place for 'Use my location' (Bengaluru area only)."""
+    if not (12.0 < lat < 14.0 and 77.0 < lon < 78.5):
+        return {"place": ""}
+    return {"place": await geocode.reverse(lat, lon)}
+
+
 REPORT_FORM = """
 <div class="card" id="report">
   <h2 style="margin:0 0 4px">📣 Report an issue</h2>
@@ -220,8 +228,13 @@ let cid; try{cid=localStorage.getItem('cp_cid')||(Math.random().toString(36).sli
 document.querySelectorAll('[data-t]').forEach(a=>a.onclick=e=>{e.preventDefault(); $('rt').value=a.dataset.t; $('rw').value=a.dataset.w; lat=lon=null;});
 $('loc').onclick=()=>{ if(!navigator.geolocation){$('rmsg').textContent='Location not available here.';return;}
   $('rmsg').textContent='Getting your location…';
-  navigator.geolocation.getCurrentPosition(p=>{lat=p.coords.latitude; lon=p.coords.longitude; $('rmsg').textContent=`📍 ${lat.toFixed(4)}, ${lon.toFixed(4)}`;},
+  navigator.geolocation.getCurrentPosition(async p=>{lat=p.coords.latitude; lon=p.coords.longitude;
+      const coords=`${lat.toFixed(5)}, ${lon.toFixed(5)}`; $('rw').value=coords; $('rmsg').textContent='📍 Got your location';
+      try{ const r=await fetch(`/api/reverse?lat=${lat}&lon=${lon}`); const j=await r.json();
+        if(j.place){ $('rw').value=j.place; } }catch(e){}
+    },
     ()=>{$('rmsg').textContent='Could not get your location. Type a landmark instead.';},{timeout:8000});};
+$('rw').oninput=()=>{ lat=lon=null; };
 $('rp').onchange=()=>{ const f=$('rp').files[0]; img=null; if(!f) return;
   const r=new FileReader(); r.onload=()=>{ const im=new Image(); im.onload=()=>{ const s=Math.min(1,1024/Math.max(im.width,im.height));
     const c=document.createElement('canvas'); c.width=im.width*s|0; c.height=im.height*s|0; c.getContext('2d').drawImage(im,0,0,c.width,c.height);

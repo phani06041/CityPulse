@@ -162,3 +162,29 @@ async def geocode(text: str) -> dict:
         LOG.warning("geocode failed: %s: %s", type(exc).__name__, exc)
     base["latency_ms"] = int((time.perf_counter() - started) * 1000)
     return base
+
+
+def _short_label(addr: dict) -> str:
+    """'Hosur Road, HSR Layout' style label from a Nominatim address block."""
+    road = addr.get("road") or addr.get("pedestrian") or addr.get("highway") or ""
+    area = (addr.get("neighbourhood") or addr.get("suburb") or addr.get("quarter")
+            or addr.get("city_district") or addr.get("village") or "")
+    parts = [x for x in (road, area) if x]
+    if not parts:
+        parts = [addr.get("city") or addr.get("town") or ""]
+    return ", ".join(dict.fromkeys(p for p in parts if p))
+
+
+async def reverse(lat: float, lon: float) -> str:
+    """Readable place for coordinates ('' on failure). Never raises."""
+    url = config.NOMINATIM_URL.rsplit("/", 1)[0] + "/reverse"
+    try:
+        async with httpx.AsyncClient(timeout=config.GEOCODE_TIMEOUT / 2) as client:
+            r = await client.get(url, params={"lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "format": "jsonv2",
+                                              "zoom": 17, "addressdetails": 1},
+                                 headers={"User-Agent": config.NOMINATIM_UA, "Accept-Language": "en"})
+            if r.status_code != 200:
+                return ""
+            return _short_label(r.json().get("address") or {})
+    except Exception:
+        return ""
