@@ -136,6 +136,82 @@ footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
 FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-bengaluru">@citypulse-bengaluru on ASI:One</a>.
 Map data © OpenStreetMap contributors. Items marked <span class="pill demo">demo</span> are sample data.</footer></body></html>"""
 
+# ---- Merry Shipmas theme (December) ------------------------------------------------
+# Additive layer on top of the base page: festive colours, a scrolling credits ticker,
+# faint watermarks, snowfall (with an off switch) and a credits footer. Remove this block
+# and the three .replace() lines below it to go back to the plain page.
+THEME_CSS = """
+body{background:
+  radial-gradient(900px 420px at 0% 0%,#fee2e2 0,transparent 60%),
+  radial-gradient(900px 420px at 100% 0%,#dcfce7 0,transparent 60%),
+  radial-gradient(800px 500px at 50% 100%,#fef3c7 0,transparent 60%),#fffaf3}
+header{background:linear-gradient(100deg,#7f1d1d,#b91c1c 35%,#15803d 75%,#166534);box-shadow:0 6px 24px #7f1d1d44;position:relative}
+header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px;pointer-events:none;
+  background:radial-gradient(circle,#facc15 3px,transparent 4px) 0 0/36px 10px,radial-gradient(circle,#ef4444 3px,transparent 4px) 12px 0/36px 10px,
+  radial-gradient(circle,#22c55e 3px,transparent 4px) 24px 0/36px 10px;animation:xm-twinkle 1.6s steps(2) infinite}
+@keyframes xm-twinkle{50%{filter:brightness(1.6) saturate(1.4);opacity:.75}}
+.xm-badge{background:#fff3;border:1px solid #fff6;border-radius:99px;padding:3px 10px;font-size:13px;font-weight:700;white-space:nowrap}
+.xm-ticker{background:#14532d;color:#fde68a;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:600;border-bottom:2px solid #facc15;margin-top:7px}
+.xm-ticker div{display:inline-block;padding:7px 0;animation:xm-scroll 45s linear infinite}
+.xm-ticker:hover div{animation-play-state:paused}
+.xm-ticker span{padding:0 28px}
+@keyframes xm-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.xm-wm{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.xm-wm b{position:absolute;font:900 clamp(60px,11vw,170px)/1 system-ui,sans-serif;color:#b91c1c;opacity:.045;white-space:nowrap;transform:rotate(-14deg)}
+main,footer{position:relative;z-index:1}
+.t0{background:linear-gradient(135deg,#b91c1c,#7f1d1d)} .t1{background:linear-gradient(135deg,#15803d,#166534)}
+.t2{background:linear-gradient(135deg,#ca8a04,#a16207)} .t3{background:linear-gradient(135deg,#dc2626,#9f1239)}
+.t4{background:linear-gradient(135deg,#0f766e,#115e59)}
+#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 8px 28px #7f1d1d33}
+.card{border-image:linear-gradient(90deg,#b91c1c,#facc15,#15803d,#facc15,#b91c1c) 1 0 0 0}
+#rs{background:linear-gradient(135deg,#b91c1c,#15803d)!important}
+.pager button.on{background:linear-gradient(135deg,#b91c1c,#15803d)}
+.xm-credits{margin:6px auto 0;display:inline-flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;
+  background:#fff;border:1px solid #fde68a;border-radius:99px;padding:8px 16px;box-shadow:0 4px 14px #7f1d1d1a;color:#1d1537;font-weight:600}
+#xm-snow{position:fixed;inset:0;pointer-events:none;z-index:900}
+#xm-toggle{position:fixed;right:14px;bottom:14px;z-index:901;border-radius:99px;background:#fff;box-shadow:0 4px 14px #0002}
+@media (prefers-reduced-motion:reduce){.xm-ticker div,header:after{animation:none}}
+"""
+
+THEME_TOP = """<div class="xm-ticker" aria-label="Credits"><div>""" + "".join(
+    f"<span>{t}</span>" for t in (
+        "🎄 Merry Shipmas 2026", "🎅 Built by Phanindra", "✨ A nerdconf hackathon",
+        "🏙️ CityPulse: Bengaluru civic issues, merged and ranked", "🤖 Powered by Fetch.ai uAgents + ASI:One",
+        "📣 Report a pothole, garbage or a dark streetlight below", "❄️ Happy holidays, Namma Bengaluru")) * 2 + """</div></div>
+<div class="xm-wm" aria-hidden="true"><b style="left:-4%;top:22%">MERRY SHIPMAS</b><b style="right:-6%;top:62%">NERDCONF ✦ 2026</b></div>"""
+
+THEME_FOOT = """<div class="xm-credits">🎄 Merry Shipmas 2026 <span class="mut">·</span> Built by Phanindra
+<span class="mut">·</span> for the nerdconf hackathon <span class="mut">·</span> Fetch.ai · ASI:One · Gemini</div>"""
+
+SNOW_JS = r"""
+(function(){
+const c=document.getElementById('xm-snow'), btn=document.getElementById('xm-toggle'); if(!c) return;
+const x=c.getContext('2d'); let on, flakes=[], raf=0, W=0, H=0;
+try{ on=localStorage.getItem('xm_snow'); }catch(e){}
+on = on ? on==='1' : !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const size=()=>{ W=c.width=innerWidth; H=c.height=innerHeight; };
+const make=()=>{ const n=Math.min(90,Math.round(W*H/16000)); flakes=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,
+  r:1+Math.random()*2.6,v:.4+Math.random()*1.1,d:Math.random()*6.28})); };
+const tick=()=>{ x.clearRect(0,0,W,H); x.fillStyle='rgba(255,255,255,.9)'; x.shadowColor='rgba(120,140,180,.6)'; x.shadowBlur=3;
+  for(const f of flakes){ f.y+=f.v; f.d+=.01; f.x+=Math.sin(f.d)*.5; if(f.y>H+5){f.y=-5; f.x=Math.random()*W;}
+    x.beginPath(); x.arc(f.x,f.y,f.r,0,6.28); x.fill(); }
+  raf=requestAnimationFrame(tick); };
+const set=v=>{ on=v; try{localStorage.setItem('xm_snow',v?'1':'0');}catch(e){}
+  btn.textContent=v?'❄️ Snow: on':'❄️ Snow: off'; cancelAnimationFrame(raf); x.clearRect(0,0,W,H); if(v){ make(); tick(); } };
+addEventListener('resize',()=>{ size(); if(on) make(); });
+btn.onclick=()=>set(!on); size(); set(on);
+})();
+"""
+
+HEAD = HEAD.replace("</style>", THEME_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
+HEAD = HEAD.replace("Not an official GBA service.</p>",
+                    'Not an official GBA service.</p><span class="xm-badge">🎄 Merry Shipmas edition</span>', 1)
+HEAD = HEAD + THEME_TOP.replace("{", "{{").replace("}", "}}")
+FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1).replace(
+    "</footer>", '</footer><canvas id="xm-snow" aria-hidden="true"></canvas>'
+    '<button id="xm-toggle" type="button">❄️ Snow</button><script>' + SNOW_JS + "</script>", 1)
+# ---- end Merry Shipmas theme ---------------------------------------------------------
+
 MAP_JS = """
 const COL={CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'};
 const map=L.map('map').setView([12.9716,77.5946],11);
