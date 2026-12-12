@@ -86,7 +86,7 @@ def api_incident(code: str):
 HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<link rel="preconnect" href="https://a.basemaps.cartocdn.com"><link rel="preconnect" href="https://b.basemaps.cartocdn.com">
+<link rel="preconnect" href="https://tile.openstreetmap.org">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>if(!window.L)document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\\/script>')</script>
@@ -238,10 +238,9 @@ FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1)
 
 TILES_JS = """
 function cpTiles(map){
-  const carto=L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    {maxZoom:19,subdomains:'abcd',updateWhenIdle:false,keepBuffer:4,attribution:'© OpenStreetMap contributors © CARTO'}).addTo(map);
-  let bad=0; carto.on('tileerror',()=>{ if(++bad===4){ map.removeLayer(carto);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);} });
+  // OpenStreetMap's own tiles: free, no API key.
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {maxZoom:19,keepBuffer:4,attribution:'© OpenStreetMap contributors'}).addTo(map);
 }
 """
 

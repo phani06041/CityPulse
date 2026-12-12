@@ -514,5 +514,5 @@ def test_page_works_without_javascript(monkeypatch):
         assert home.count('class="row r') == 10 and 'href="/?page=2#list"' in home
         p2 = c.get("/?page=2").text
         assert p2.count('class="row r') == 3 and "11–13 of 13" in p2
-        assert "basemaps.cartocdn.com" in home and "cdn.jsdelivr.net" in home
+        assert "tile.openstreetmap.org" in home and "cartocdn" not in home and "cdn.jsdelivr.net" in home
         assert "Report an issue" in c.get("/incident/CP-1001").text
