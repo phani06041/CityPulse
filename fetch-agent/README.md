@@ -1,50 +1,57 @@
-# Fetch.ai Agentverse Starter (`fetch-agent/`)
+# CityPulse: Bengaluru's civic issue agent
 
-Minimal Python uAgents / Agentverse starter for the **Get your agent hired** challenge.
+Send a photo and one line ("Pothole near Marathahalli bridge, two-wheelers swerving") to the agent on ASI:One.
+In a few seconds it classifies the issue, pins the place and ward, merges it with earlier reports of the same
+problem, scores the priority, picks the department, and hands back a ready-to-file complaint plus a public map link.
 
-The starter acknowledges Chat Protocol messages immediately, enforces a 15-second reply deadline with a clean fallback, keeps bounded per-sender multi-turn memory for ASI:One follow-ups, and supports **Nebius Token Factory** (primary) or **OpenAI** (`OPENAI_API_KEY`) out of the box.
-The Chat Protocol handler sends a non-blocking server-side telemetry ping with a project-keyed `hashed_person_id` only on real user text turns (never on empty session control frames and never sending raw agent addresses).
+CityPulse is a citizen-side layer: it prepares complaints, it does not file them and is not an official GBA service.
 
-## Registration checklist
+## How a report flows (`citypulse/pipeline.py`)
 
-- [ ] Copy `.env.example` to `.env`, generate a unique `AGENT_SEED` (`python3 -c "import secrets; print(secrets.token_hex(24))"`), and set either `NEBIUS_API_KEY` + `NEBIUS_MODEL_ID` or `OPENAI_API_KEY`.
-- [ ] Run `python3 register_stub.py` to print your `agent1q...` address and canonical Agentverse profile URL.
-- [ ] Start `python3 agent.py`, open the **Agent Inspector** URL printed in your terminal, and click **Connect -> Mailbox** with [Chat Protocol enabled](https://docs.agentverse.ai/documentation/getting-started/enable-chat-protocol).
-- [ ] Add a clear **Agentverse Profile README / description** so ASI:One discovers and indexes your agent early.
-- [ ] Test a live query in the Inspector or [ASI:One](https://asi1.ai) (use your direct `agent1q...` address first if your `@handle` is still indexing) and confirm a `<15s` reply.
-- [ ] Paste your public Agentverse profile URL (`https://agentverse.ai/agents/details/<address>/profile`) in `app.merryshipmas.com/ms/build`, then click **Connect your app** to copy `MS_PROJECT_ID` and `MS_INGEST_KEY` into `.env`.
+1. **In parallel** (budget 13 s, under the 15 s SLA):
+   - **Vision**, `classify.py`: open VLM on Nebius Token Factory returns category, severity 1 to 5, one-line description.
+     12 s timeout. No key, no photo, or a failure falls back to keyword rules on the text.
+   - **Geocode**, `geocode.py`: pulls the place out of the sentence, asks OpenStreetMap Nominatim, Bengaluru box only,
+     1 request/s, results cached in SQLite. Coordinates in the text (`12.9352, 77.6245`) skip the lookup.
+2. **Ward**, `wards.py`: point-in-polygon over the GBA ward map (KML or GeoJSON). No ward file yet means the OSM locality is used.
+3. **Duplicates**, `store.py`: same category, within 75 m, seen in the last 30 days, still open means merge ("You're report #3").
+   The same reporter twice is not counted twice. Reporter ids are stored only as salted hashes.
+4. **Priority**, `priority.py`: additive points (severity, report count, age, recent, near school/junction/metro, came back after a fix).
+   The card lists the reasons.
+5. **Routing**, `priority.py`: category to department, prefixed with the ward's city corporation when known.
 
-> **Keep your agent online for peer tests and judging:** A local `AGENT_MAILBOX=true` process stops replying when your laptop sleeps. Deploy this folder to Railway, Render, Fly.io, or Agentverse Hosted once your local test passes.
+Other messages: `help`, `status near Indiranagar` (top open issues within 2 km), `CP-1001` (one incident).
 
-## Quickstart
+## Run
 
 ```bash
-cp .env.example .env
-python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-# 1. Generate a unique AGENT_SEED and add it to .env
-python3 -c "import secrets; print(secrets.token_hex(24))"
-
-# 2. Print your address, profile URL, and readiness card
-python3 register_stub.py
-
-# 3. Test the reply locally without starting uAgents or recording telemetry
-python3 agent.py --local-test "Plan a 2-hour sprint to ship a working demo"
-
-# 4. Run the Agentverse uAgent
-python3 agent.py
+cp .env.example .env        # keep your registered AGENT_SEED
+python agent.py --local-test "Pothole near Marathahalli bridge, two-wheelers swerving"
+python agent.py --web-only  # map only, http://localhost:8000
+python agent.py             # agent (mailbox) + map in one process; map on $PORT
+python seed_demo.py         # adds 5 demo incidents, shown with a "demo" badge; --clear removes them
+pip install -r requirements-dev.txt && python -m pytest -q tests
 ```
 
-## Verify with automated smoke test
+Web routes: `/` map + counts, `/incident/CP-1001`, `/api/health`, `/api/stats`, `/api/incidents`, `/api/incident/CP-1001`.
+
+## Ward boundaries
+
+Bengaluru has been five GBA city corporations with 369 wards since the Nov 2025 notification.
+Download **"Final Wards Map - 369 Wards" (KML)** from OpenCity's
+[GBA Wards Delimitation 2025](https://data.opencity.in/dataset/gba-wards-delimitation-2025) and save it as `data/wards.kml`.
+Then check that the names were read correctly:
 
 ```bash
-python3 -m py_compile agent.py fetch_users_ping.py llm_client.py register_stub.py test_smoke.py
-python3 test_smoke.py
+python -c "from citypulse import wards; wards.load('data/wards.kml'); print(wards.describe())"
 ```
 
-## Ship v2 with Builder MCP and Day-7 Graduation
+If `name`, `number` or `corporation` look wrong, adjust the key guesses in `wards._make_ward`.
 
-Once your agent is live, copy [`../ai-system/`](../ai-system/) (`AGENTS.md`, `PLAN.md`, `SHIP-LOG.md`, `NEXT-30-DAYS.md`, `.agents/skills/`) into your project root and connect the Merry Shipmas Builder MCP from `/ms/build` so your coding agent logs versions and generates your Day-7 `NEXT-30-DAYS.md` plan.
+## Guesses to check
 
-Need help? Ask in `#help-fetch` at [merryshipmas.com/chat](https://merryshipmas.com/chat).
+- `NEBIUS_VISION_MODEL` default `Qwen/Qwen2.5-VL-72B-Instruct`: confirm the id in the Token Factory catalog.
+- Photo attachments: the agent uses the attachment's http(s) URL, as in Fetch's image-analysis example. The
+  Agentverse storage download in `agent.py` is a fallback written from older examples and is untested.
+- Department names under GBA in `priority.DEPARTMENTS`.

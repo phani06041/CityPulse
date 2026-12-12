@@ -1,0 +1,240 @@
+"""SQLite store shared by the agent and the web map. One file, WAL mode."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    place TEXT,
+    address TEXT,
+    ward_name TEXT,
+    ward_no TEXT,
+    corporation TEXT,
+    severity INTEGER NOT NULL,
+    short_description TEXT,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    report_count INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'open',
+    recurring_count INTEGER NOT NULL DEFAULT 0,
+    priority_score REAL,
+    priority_level TEXT,
+    department TEXT,
+    complaint TEXT,
+    is_demo INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inc_cat_seen ON incidents(category, last_seen);
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    ts REAL NOT NULL,
+    text TEXT,
+    image_url TEXT,
+    severity INTEGER,
+    reporter_hash TEXT,
+    classifier TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rep_inc ON reports(incident_id);
+CREATE TABLE IF NOT EXISTS geocache (
+    q TEXT PRIMARY KEY,
+    result TEXT NOT NULL,
+    ts REAL NOT NULL
+);
+"""
+
+FIRST_INCIDENT_ID = 1001  # shows as CP-1001
+_ready = False
+
+
+def _db_path() -> str:
+    return config.DB_PATH
+
+
+@contextmanager
+def connect():
+    global _ready
+    Path(_db_path()).parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(_db_path(), timeout=10)
+    con.row_factory = sqlite3.Row
+    try:
+        if not _ready:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.executescript(SCHEMA)
+            if not con.execute("SELECT 1 FROM sqlite_sequence WHERE name='incidents'").fetchone():
+                con.execute("INSERT INTO sqlite_sequence(name, seq) VALUES ('incidents', ?)",
+                            (FIRST_INCIDENT_ID - 1,))
+            con.commit()
+            _ready = True
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+def reset_for_tests() -> None:
+    global _ready
+    _ready = False
+
+
+def code(incident_id: int) -> str:
+    return f"CP-{incident_id}"
+
+
+def parse_code(text: str) -> int | None:
+    import re
+
+    m = re.search(r"CP-?(\d+)", text or "", re.I)
+    return int(m.group(1)) if m else None
+
+
+def hash_reporter(sender: str) -> str:
+    if not sender:
+        return ""
+    return "r_" + hmac.new(config.REPORTER_SALT.encode(), sender.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+# ---------- geocode cache ----------
+
+def geocache_get(q: str) -> dict | None:
+    with connect() as con:
+        row = con.execute("SELECT result FROM geocache WHERE q=?", (q.lower(),)).fetchone()
+    return json.loads(row["result"]) if row else None
+
+
+def geocache_put(q: str, result: dict) -> None:
+    with connect() as con:
+        con.execute("INSERT OR REPLACE INTO geocache(q, result, ts) VALUES (?,?,?)",
+                    (q.lower(), json.dumps(result), time.time()))
+
+
+# ---------- incidents ----------
+
+def find_duplicate(category: str, lat: float, lon: float, now: float | None = None) -> tuple[dict, float] | None:
+    """Nearest open incident of the same category within the radius and time window."""
+    now = now or time.time()
+    since = now - config.DEDUPE_WINDOW_DAYS * 86400
+    d = config.DEDUPE_RADIUS_M / 111_000 * 1.5  # generous degree box prefilter
+    with connect() as con:
+        rows = con.execute(
+            """SELECT * FROM incidents WHERE category=? AND status='open' AND last_seen>=?
+               AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?""",
+            (category, since, lat - d, lat + d, lon - d, lon + d),
+        ).fetchall()
+    best = None
+    for r in rows:
+        dist = haversine_m(lat, lon, r["lat"], r["lon"])
+        if dist <= config.DEDUPE_RADIUS_M and (best is None or dist < best[1]):
+            best = (dict(r), dist)
+    return best
+
+
+def create_incident(fields: dict) -> int:
+    cols = ", ".join(fields)
+    marks = ", ".join("?" for _ in fields)
+    with connect() as con:
+        cur = con.execute(f"INSERT INTO incidents ({cols}) VALUES ({marks})", tuple(fields.values()))
+        return int(cur.lastrowid)
+
+
+def update_incident(incident_id: int, fields: dict) -> None:
+    sets = ", ".join(f"{k}=?" for k in fields)
+    with connect() as con:
+        con.execute(f"UPDATE incidents SET {sets} WHERE id=?", (*fields.values(), incident_id))
+
+
+def add_report(incident_id: int, *, ts: float, text: str, image_url: str | None, severity: int,
+               reporter_hash: str, classifier: str) -> int:
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO reports (incident_id, ts, text, image_url, severity, reporter_hash, classifier)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (incident_id, ts, text, image_url, severity, reporter_hash, classifier),
+        )
+        return int(cur.lastrowid)
+
+
+def reporter_already_reported(incident_id: int, reporter_hash: str) -> bool:
+    if not reporter_hash:
+        return False
+    with connect() as con:
+        return con.execute("SELECT 1 FROM reports WHERE incident_id=? AND reporter_hash=?",
+                           (incident_id, reporter_hash)).fetchone() is not None
+
+
+def get_incident(incident_id: int) -> dict | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_reports(incident_id: int) -> list[dict]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, ts, text, image_url, severity, classifier FROM reports WHERE incident_id=? ORDER BY ts",
+            (incident_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_incidents(limit: int = 2000) -> list[dict]:
+    with connect() as con:
+        rows = con.execute(
+            """SELECT id, category, lat, lon, place, ward_name, ward_no, corporation, severity,
+                      first_seen, last_seen, report_count, status, recurring_count,
+                      priority_score, priority_level, department, short_description, is_demo
+               FROM incidents ORDER BY priority_score DESC, last_seen DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def nearby_open(lat: float, lon: float, radius_m: float = 2000, limit: int = 5) -> list[dict]:
+    d = radius_m / 111_000 * 1.2
+    with connect() as con:
+        rows = con.execute(
+            """SELECT * FROM incidents WHERE status='open' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?""",
+            (lat - d, lat + d, lon - d, lon + d),
+        ).fetchall()
+    out = []
+    for r in rows:
+        dist = haversine_m(lat, lon, r["lat"], r["lon"])
+        if dist <= radius_m:
+            out.append({**dict(r), "distance_m": dist})
+    out.sort(key=lambda r: (-(r["priority_score"] or 0), r["distance_m"]))
+    return out[:limit]
+
+
+def stats() -> dict:
+    with connect() as con:
+        row = con.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN priority_level IN ('HIGH','CRITICAL') AND status='open' THEN 1 ELSE 0 END) AS high,
+                      SUM(CASE WHEN report_count>1 THEN report_count-1 ELSE 0 END) AS merged,
+                      SUM(CASE WHEN recurring_count>0 THEN 1 ELSE 0 END) AS recurring,
+                      COALESCE(SUM(report_count),0) AS reports,
+                      SUM(is_demo) AS demo
+               FROM incidents"""
+        ).fetchone()
+    return {k: int(row[k] or 0) for k in row.keys()}

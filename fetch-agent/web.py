@@ -1,0 +1,196 @@
+"""Public CityPulse map: FastAPI + Leaflet, no login.
+
+Routes: /  ·  /incident/CP-1001  ·  /api/health  ·  /api/stats  ·  /api/incidents  ·  /api/incident/CP-1001
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from contextlib import asynccontextmanager
+from datetime import datetime
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from citypulse import config, pipeline, priority, store, wards
+
+@asynccontextmanager
+async def _lifespan(_app):
+    pipeline.init()
+    yield
+
+
+app = FastAPI(title="CityPulse", docs_url=None, redoc_url=None, lifespan=_lifespan)
+
+
+def _e(v) -> str:
+    return html.escape(str(v if v is not None else ""))
+
+
+def _safe_url(u: str | None) -> str:
+    return u if u and u.startswith(("https://", "http://")) else ""
+
+
+def _public(inc: dict) -> dict:
+    emoji, label = priority.CATEGORY_LABEL.get(inc["category"], priority.CATEGORY_LABEL["other"])
+    return {
+        "code": store.code(inc["id"]), "category": inc["category"], "label": label, "emoji": emoji,
+        "lat": inc["lat"], "lon": inc["lon"], "place": inc.get("place") or "",
+        "ward": inc.get("ward_name") or "", "ward_no": inc.get("ward_no") or "",
+        "severity": inc["severity"], "reports": inc["report_count"], "status": inc["status"],
+        "priority": inc.get("priority_level") or "", "score": inc.get("priority_score") or 0,
+        "department": inc.get("department") or "", "first_seen": inc["first_seen"],
+        "last_seen": inc["last_seen"], "demo": bool(inc.get("is_demo")),
+        "recurring": inc.get("recurring_count", 0),
+    }
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "service": "citypulse", "wards_loaded": wards.describe()["count"]}
+
+
+@app.get("/api/stats")
+def api_stats():
+    return store.stats()
+
+
+@app.get("/api/incidents")
+def api_incidents():
+    return [_public(i) for i in store.list_incidents()]
+
+
+def _load(code: str) -> dict:
+    iid = store.parse_code(code)
+    inc = store.get_incident(iid) if iid else None
+    if not inc:
+        raise HTTPException(404, "No such incident")
+    return inc
+
+
+@app.get("/api/incident/{code}")
+def api_incident(code: str):
+    inc = _load(code)
+    reps = [{"ts": r["ts"], "text": r["text"], "photo": _safe_url(r["image_url"]), "severity": r["severity"]}
+            for r in store.get_reports(inc["id"])]
+    return {**_public(inc), "complaint": inc.get("complaint") or "", "reports_list": reps}
+
+
+HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root{{--bg:#f6f7f9;--fg:#15181d;--mut:#5c6370;--card:#fff;--line:#e3e6ea;
+--crit:#b3261e;--high:#e8590c;--med:#d9a400;--low:#2f9e44;--acc:#1c64f2}}
+*{{box-sizing:border-box}}body{{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}}
+header{{padding:14px 18px;background:var(--card);border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}}
+header h1{{margin:0;font-size:20px}} header p{{margin:0;color:var(--mut)}} a{{color:var(--acc)}}
+main{{max-width:1150px;margin:0 auto;padding:16px}}
+.tiles{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}}
+.tile{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}}
+.tile b{{display:block;font-size:26px}} .tile span{{color:var(--mut);font-size:13px}}
+#map{{height:520px;border-radius:10px;border:1px solid var(--line)}}
+.list{{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:10px}}
+.row{{display:flex;gap:10px;padding:9px 14px;border-top:1px solid var(--line);align-items:center}} .row:first-child{{border-top:0}}
+.pill{{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;color:#fff;white-space:nowrap}}
+.CRITICAL{{background:var(--crit)}} .HIGH{{background:var(--high)}} .MEDIUM{{background:var(--med)}} .LOW{{background:var(--low)}}
+.demo{{background:#888}} .mut{{color:var(--mut)}} .grow{{flex:1}}
+.card{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}}
+blockquote{{margin:8px 0;padding:10px 14px;background:#f1f4f8;border-left:4px solid var(--acc);border-radius:6px}}
+.photos img{{max-width:240px;max-height:180px;border-radius:8px;margin:4px;border:1px solid var(--line)}}
+button{{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer}}
+footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
+@media (max-width:700px){{.tiles{{grid-template-columns:repeat(2,1fr)}} #map{{height:380px}}}}
+</style></head><body>
+<header><h1>🏙️ <a href="/" style="color:inherit;text-decoration:none">CityPulse</a></h1>
+<p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p></header>"""
+
+FOOT = """<footer>Report an issue: send a photo and one line to the CityPulse agent on ASI:One.
+Map data © OpenStreetMap contributors. Items marked <span class="pill demo">demo</span> are sample data.</footer></body></html>"""
+
+MAP_JS = """
+const COL={CRITICAL:'#b3261e',HIGH:'#e8590c',MEDIUM:'#d9a400',LOW:'#2f9e44'};
+const map=L.map('map').setView([12.9716,77.5946],11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+fetch('/api/incidents').then(r=>r.json()).then(items=>{
+  const list=document.getElementById('list'); const pts=[];
+  items.forEach(i=>{
+    const r=6+Math.min(i.reports,8)*2;
+    L.circleMarker([i.lat,i.lon],{radius:r,color:COL[i.priority]||'#555',fillOpacity:.55,weight:2})
+     .addTo(map).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
+       ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
+    pts.push([i.lat,i.lon]);
+    const d=document.createElement('a'); d.className='row'; d.href='/incident/'+encodeURIComponent(i.code); d.style.textDecoration='none'; d.style.color='inherit';
+    d.innerHTML=`<span>${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
+      <span class="mut">${i.ward?'· '+esc(i.ward):''}</span></span>
+      <span class="mut">${i.reports} report${i.reports>1?'s':''}</span>
+      ${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`;
+    list.appendChild(d);
+  });
+  if(pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14});
+  if(!items.length) list.innerHTML='<div class="row mut">No reports yet.</div>';
+});
+"""
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    s = store.stats()
+    tiles = "".join(
+        f'<div class="tile"><b>{v}</b><span>{k}</span></div>'
+        for k, v in (("Incidents", s["total"]), ("High priority, open", s["high"]),
+                     ("Duplicate reports merged", s["merged"]), ("Recurring after fix", s["recurring"]))
+    )
+    return HEAD.format(title="CityPulse · Bengaluru civic issues map") + f"""
+<main><div class="tiles">{tiles}</div><div id="map"></div><div class="list" id="list"></div></main>
+<script>{MAP_JS}</script>""" + FOOT
+
+
+@app.get("/incident/{code}", response_class=HTMLResponse)
+def incident_page(code: str):
+    inc = _load(code)
+    p = _public(inc)
+    reps = store.get_reports(inc["id"])
+    photos = "".join(f'<a href="{_e(u)}" target="_blank" rel="noopener"><img src="{_e(u)}" alt="report photo" loading="lazy"></a>'
+                     for u in (_safe_url(r["image_url"]) for r in reps) if u)
+    rows = "".join(
+        f'<div class="row"><span class="mut">{datetime.fromtimestamp(r["ts"], pipeline.IST).strftime("%d %b %H:%M")}</span>'
+        f'<span class="grow">{_e(r["text"])}</span><span class="mut">sev {_e(r["severity"])}</span></div>'
+        for r in reps)
+    ward = pipeline._ward_label(inc)
+    demo = '<span class="pill demo">demo</span> ' if p["demo"] else ""
+    data = json.dumps({"lat": inc["lat"], "lon": inc["lon"], "pr": p["priority"]})
+    return HEAD.format(title=f"{p['code']} · {p['label']} · CityPulse") + f"""
+<main>
+<div class="card">
+  <h2 style="margin:0 0 6px">{_e(p['emoji'])} {_e(p['label'])} · {_e(p['code'])} {demo}<span class="pill {_e(p['priority'])}">{_e(p['priority'])}</span></h2>
+  <div>📍 {_e(p['place'])}{', ' + _e(ward) if ward else ''}</div>
+  <div>👥 {p['reports']} report{'s' if p['reports'] > 1 else ''} · first seen {_e(pipeline._date(inc['first_seen']))} · status: {_e(p['status'])} · severity {p['severity']}/5</div>
+  <div>🏢 Route to: {_e(p['department'])}</div>
+  <p style="margin:12px 0 0"><b>Ready-to-file complaint</b> <button onclick="navigator.clipboard.writeText(document.getElementById('c').innerText)">Copy</button></p>
+  <blockquote id="c">{_e(inc.get('complaint') or '')}</blockquote>
+</div>
+<div id="map" style="height:320px"></div>
+<div class="card" style="margin-top:14px"><b>Photos</b><div class="photos">{photos or '<span class="mut">No photos yet.</span>'}</div></div>
+<div class="list">{rows}</div>
+</main>
+<script>
+const d={data};const COL={{CRITICAL:'#b3261e',HIGH:'#e8590c',MEDIUM:'#d9a400',LOW:'#2f9e44'}};
+const map=L.map('map').setView([d.lat,d.lon],17);
+L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',{{maxZoom:19,attribution:'© OpenStreetMap'}}).addTo(map);
+L.circle([d.lat,d.lon],{{radius:{int(config.DEDUPE_RADIUS_M)},color:COL[d.pr]||'#555',fillOpacity:.15}}).addTo(map);
+L.circleMarker([d.lat,d.lon],{{radius:8,color:COL[d.pr]||'#555',fillOpacity:.8}}).addTo(map);
+</script>""" + FOOT
+
+
+@app.exception_handler(HTTPException)
+async def _http_exc(request, exc: HTTPException):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+    return HTMLResponse(HEAD.format(title="Not found · CityPulse")
+                        + f'<main><div class="card">{_e(exc.detail)}. <a href="/">Back to the map</a></div></main>'
+                        + FOOT, status_code=exc.status_code)

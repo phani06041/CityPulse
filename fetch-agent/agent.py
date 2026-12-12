@@ -1,25 +1,26 @@
 """
-Merry Shipmas Fetch.ai uAgents / Agentverse Starter.
+CityPulse uAgent (Fetch.ai / ASI:One) + public map in ONE process.
 
-Features:
-- Immediate ChatAcknowledgement on every inbound ChatMessage
-- Non-blocking Merry Shipmas telemetry via fetch_users_ping.track_shipmas_user(sender)
-  (only on non-empty user text messages, never on empty session control frames)
-- Hard 15-second SLA guard (asyncio.wait_for) with clean structured fallback
-- Bounded in-memory multi-turn conversation history per sender
-- Structured ASI:One response helper showing live model + latency proof
+Built on the Merry Shipmas fetch-agent starter (MIT, see ../LICENSE):
+- immediate ChatAcknowledgement, hashed telemetry ping, hard SLA guard
+- plus: photo attachments (ResourceContent), CityPulse pipeline, FastAPI map on WEB_PORT.
+
+Run:   python agent.py                      # agent + web map
+       python agent.py --local-test "Pothole near Marathahalli bridge"   # no uAgents, no telemetry
+       python agent.py --web-only           # just the map (for local UI work)
+Keep the same AGENT_SEED as the stub you registered: the address comes from the seed.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import logging
 import os
+import threading
 import time
-from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Awaitable, Callable, Sequence
 from uuid import uuid4
 
 try:
@@ -29,299 +30,195 @@ try:
 except ImportError:
     pass
 
+from citypulse import config, pipeline
 from fetch_users_ping import track_shipmas_user
-from llm_client import complete_sync, resolve_llm_config
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
-LOGGER = logging.getLogger("shipmas.fetch_agent")
+LOGGER = logging.getLogger("citypulse.agent")
 
-_PLACEHOLDER_SEEDS = {
-    "",
-    "replace-with-a-unique-random-seed-phrase",
-    "replace-with-a-random-seed-phrase",
-    "shipmas-dev-seed-change-me",
-}
-
-_MAX_HISTORY_TURNS = 4
-_MAX_HISTORY_SENDERS = 256
-_HISTORY_TTL_SECONDS = 1800.0
-_CONVERSATION_HISTORY: OrderedDict[str, tuple[float, list[dict[str, str]]]] = OrderedDict()
+_PLACEHOLDER_SEEDS = {"", "replace-with-a-unique-random-seed-phrase", "replace-with-a-random-seed-phrase",
+                      "shipmas-dev-seed-change-me"}
 
 
-def _float_env(name: str, default: float) -> float:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        parsed = float(raw)
-        return parsed if parsed > 0 else default
-    except ValueError:
-        return default
-
-
-def _int_env(name: str, default: int) -> int:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        parsed = int(raw)
-        return parsed if parsed > 0 else default
-    except ValueError:
-        return default
-
-
-def is_placeholder_seed(seed: str) -> bool:
+def is_placeholder_seed(seed: str) -> bool:  # kept for the starter's register_stub.py
     cleaned = (seed or "").strip()
     return cleaned in _PLACEHOLDER_SEEDS or cleaned.startswith("replace-with-")
 
 
-def _get_history(sender: str) -> list[dict[str, str]]:
-    now = time.monotonic()
-    entry = _CONVERSATION_HISTORY.get(sender)
-    if not entry:
-        return []
-    ts, turns = entry
-    if now - ts > _HISTORY_TTL_SECONDS:
-        _CONVERSATION_HISTORY.pop(sender, None)
-        return []
-    _CONVERSATION_HISTORY.move_to_end(sender)
-    return list(turns)
-
-
-def _append_history(sender: str, user_text: str, reply_text: str) -> None:
-    if not sender:
-        return
-    now = time.monotonic()
-    turns = _get_history(sender)
-    turns.append({"role": "user", "content": user_text[:600]})
-    turns.append({"role": "assistant", "content": reply_text[:600]})
-    turns = turns[-(2 * _MAX_HISTORY_TURNS) :]
-    _CONVERSATION_HISTORY[sender] = (now, turns)
-    _CONVERSATION_HISTORY.move_to_end(sender)
-    while len(_CONVERSATION_HISTORY) > _MAX_HISTORY_SENDERS:
-        _CONVERSATION_HISTORY.popitem(last=False)
-
-
-def reset_history() -> None:
-    _CONVERSATION_HISTORY.clear()
-
-
-def extract_user_text(content_items: Sequence[object]) -> str:
-    """Extract non-empty text parts while ignoring session control frames."""
-    text_parts: list[str] = []
-    for item in content_items:
-        item_type = getattr(item, "type", "")
-        text = getattr(item, "text", None)
-        if item_type == "text" and isinstance(text, str) and text.strip():
-            text_parts.append(text.strip())
-    return "\n".join(text_parts).strip()
-
-
-def format_structured_reply(
-    *,
-    title: str,
-    summary: str,
-    actions: Sequence[str] = (),
-    model: str = "unconfigured",
-    latency_ms: int = 0,
-    status: str = "completed",
-) -> str:
-    """Build a crisp structured reply readable in ASI:One chat cards."""
-    lines = [
-        f"### {title}",
-        "",
-        summary.strip(),
-    ]
-    if actions:
-        lines.append("")
-        lines.append("**Next actions:**")
-        for idx, action in enumerate(actions, start=1):
-            lines.append(f"{idx}. {action}")
-    lines.append("")
-    lines.append(f"`status: {status} | model: {model} | latency: {latency_ms} ms`")
-    return "\n".join(lines)
-
-
-async def run_specialist_task(
-    user_text: str,
-    *,
-    history: list[dict[str, str]] | None = None,
-) -> dict:
-    """
-    Replace or extend this function with your real tool call, external API call,
-    or stateful workflow. Keep total runtime well under 15 seconds.
-    """
-    return await asyncio.to_thread(complete_sync, user_text, history=history)
-
-
-async def handle_user_query(
-    user_text: str,
-    *,
-    sender: str = "local-tester",
-    sla_seconds: float | None = None,
-    worker: Callable[[str], Awaitable[dict]] | None = None,
-    track_usage: bool = True,
-) -> str:
-    """Core async query handler enforcing the <15s SLA guard and telemetry ping."""
-    clean_text = (user_text or "").strip()
-    if not clean_text:
-        return ""
-
-    if track_usage:
-        track_shipmas_user(sender)
-
-    deadline = _float_env("AGENT_SLA_SECONDS", 15.0) if sla_seconds is None else sla_seconds
-    started = time.perf_counter()
-    cfg = resolve_llm_config()
-    history = _get_history(sender)
-
+def _sla() -> float:
     try:
-        if worker is not None:
-            result = await asyncio.wait_for(worker(clean_text), timeout=deadline)
-        else:
-            result = await asyncio.wait_for(
-                run_specialist_task(clean_text, history=history),
-                timeout=deadline,
-            )
-        reply_summary = str(result.get("text", "")).strip()
-        _append_history(sender, clean_text, reply_summary)
-        return format_structured_reply(
-            title="Specialist Result",
-            summary=reply_summary,
-            actions=[
-                "Reply with a specific constraint to refine this result.",
-                "Ask me to run the next step in your workflow.",
-            ],
-            model=str(result.get("model", cfg["model_id"] or "unconfigured")),
-            latency_ms=int(result.get("latency_ms", 0)),
-            status="completed",
-        )
-    except asyncio.TimeoutError:
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        LOGGER.warning("SLA timeout after %d ms (deadline=%.1fs)", elapsed_ms, deadline)
-        return format_structured_reply(
-            title="Fast Fallback (SLA Guard Triggered)",
-            summary=(
-                "The upstream tool exceeded the agent's reply deadline, "
-                "so I returned early instead of hanging."
-            ),
-            actions=[
-                "Retry with a narrower request or fewer items.",
-                "Send 'status' to verify the agent is healthy.",
-            ],
-            model=cfg["model_id"] or "timeout-guard",
-            latency_ms=elapsed_ms,
-            status="fallback_timeout",
-        )
-    except Exception as exc:
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        LOGGER.error("Specialist task failed after %d ms: %s: %s", elapsed_ms, type(exc).__name__, exc)
-        return format_structured_reply(
-            title="Temporary Tool Error",
-            summary=f"Could not complete that request right now ({type(exc).__name__}).",
-            actions=["Try again in a few seconds with a concrete input."],
-            model=cfg["model_id"] or "error-guard",
-            latency_ms=elapsed_ms,
-            status="fallback_error",
-        )
+        return float(os.getenv("AGENT_SLA_SECONDS", "15") or 15)
+    except ValueError:
+        return 15.0
 
+
+async def handle_user_query(user_text: str, *, image_url: str | None = None, sender: str = "local-tester",
+                            sla_seconds: float | None = None) -> str:
+    """Run the pipeline under the hard SLA guard. Always returns a reply string."""
+    deadline = sla_seconds or _sla()
+    started = time.perf_counter()
+    try:
+        result = await asyncio.wait_for(
+            pipeline.run_specialist_task(user_text, image_url=image_url, sender=sender), timeout=deadline)
+        return str(result.get("text", "")).strip()
+    except asyncio.TimeoutError:
+        ms = int((time.perf_counter() - started) * 1000)
+        LOGGER.warning("SLA timeout after %d ms", ms)
+        return (f"🏙️ **{pipeline.AGENT_NAME}**\nThe map lookup took too long, so I stopped instead of making "
+                f"you wait. Please send the report again in a few seconds.\n`status: fallback_timeout | latency: {ms} ms`")
+    except Exception as exc:
+        ms = int((time.perf_counter() - started) * 1000)
+        LOGGER.exception("pipeline failed")
+        return (f"🏙️ **{pipeline.AGENT_NAME}**\nSomething went wrong on my side ({type(exc).__name__}). "
+                f"Please try again.\n`status: fallback_error | latency: {ms} ms`")
+
+
+# ---------------- attachments ----------------
+
+def _url_from_resource(item) -> str | None:
+    """Find an http(s) image URL in a ResourceContent (uri or metadata), like Fetch's image example."""
+    resources = getattr(item, "resource", None)
+    resources = resources if isinstance(resources, list) else [resources]
+    for res in resources:
+        if res is None:
+            continue
+        uri = str(getattr(res, "uri", "") or "")
+        if uri.startswith(("http://", "https://")):
+            return uri
+        meta = getattr(res, "metadata", None) or {}
+        for key in ("url", "uri", "source", "image_url"):
+            v = str(meta.get(key, "") or "")
+            if v.startswith(("http://", "https://")):
+                return v
+    return None
+
+
+def _data_url_from_storage(item) -> str | None:
+    """GUESS (older Fetch examples): download the asset from Agentverse storage as a data URL.
+
+    Only used when the attachment has no http(s) URL. Needs AGENTVERSE_API_KEY.
+    """
+    api_key = os.getenv("AGENTVERSE_API_KEY", "").strip()
+    if not api_key:
+        return None
+    try:
+        from uagents_core.storage import ExternalStorage  # type: ignore
+
+        storage = ExternalStorage(api_token=api_key,
+                                  storage_url=os.getenv("AGENTVERSE_STORAGE_URL", "https://agentverse.ai/v1/storage"))
+        resources = getattr(item, "resource", None)
+        resources = resources if isinstance(resources, list) else [resources]
+        for res in resources:
+            asset_id = str(getattr(item, "resource_id", "") or getattr(res, "uri", "") or "").split("/")[-1]
+            if not asset_id:
+                continue
+            data = storage.download(asset_id)
+            mime = data.get("mime_type", "image/jpeg")
+            contents = data.get("contents", "")
+            if isinstance(contents, (bytes, bytearray)):
+                contents = base64.b64encode(contents).decode()
+            if mime.startswith("image/") and contents:
+                return f"data:{mime};base64,{contents}"
+    except Exception as exc:
+        LOGGER.warning("storage download failed: %s: %s", type(exc).__name__, exc)
+    return None
+
+
+def extract_image_url(content_items) -> str | None:
+    for item in content_items:
+        if getattr(item, "type", "") == "resource":
+            return _url_from_resource(item) or _data_url_from_storage(item)
+    return None
+
+
+def extract_user_text(content_items) -> str:
+    parts = [i.text.strip() for i in content_items
+             if getattr(i, "type", "") == "text" and isinstance(getattr(i, "text", None), str) and i.text.strip()]
+    return "\n".join(parts).strip()
+
+
+# ---------------- uAgent ----------------
 
 def create_uagent():
-    """Construct the uAgents Agent + Chat Protocol instance."""
     from uagents import Agent, Context, Protocol
     from uagents_core.contrib.protocols.chat import (
-        ChatAcknowledgement,
-        ChatMessage,
-        EndSessionContent,
-        StartSessionContent,
-        TextContent,
-        chat_protocol_spec,
+        ChatAcknowledgement, ChatMessage, EndSessionContent, MetadataContent, StartSessionContent,
+        TextContent, chat_protocol_spec,
     )
 
     seed = os.getenv("AGENT_SEED", "").strip()
     if is_placeholder_seed(seed) and os.getenv("ALLOW_DEV_SEED", "").lower() != "true":
-        raise ValueError(
-            "Set a unique AGENT_SEED in .env so your agent does not collide on Agentverse. "
-            'Generate one with: python3 -c "import secrets; print(secrets.token_hex(24))"'
-        )
+        raise ValueError("Set your AGENT_SEED in .env (the same one you registered the stub with).")
 
     agent = Agent(
-        name=os.getenv("AGENT_NAME", "shipmas-specialist"),
+        name=os.getenv("AGENT_NAME", "citypulse-blr"),
         seed=seed or "shipmas-dev-seed-change-me",
-        port=_int_env("AGENT_PORT", 8001),
+        port=int(os.getenv("AGENT_PORT", "8001")),
         mailbox=os.getenv("AGENT_MAILBOX", "true").lower() == "true",
     )
-
     chat_proto = Protocol(spec=chat_protocol_spec)
 
     @chat_proto.on_message(ChatMessage)
     async def on_chat_message(ctx: Context, sender: str, msg: ChatMessage):
-        # 1. Immediate acknowledgement so ASI:One knows the agent is alive
-        await ctx.send(
-            sender,
-            ChatAcknowledgement(
-                timestamp=datetime.now(timezone.utc),
-                acknowledged_msg_id=msg.msg_id,
-            ),
-        )
-
-        # 2. Inspect session lifecycle frames and extract user text
+        await ctx.send(sender, ChatAcknowledgement(timestamp=datetime.now(timezone.utc),
+                                                   acknowledged_msg_id=msg.msg_id))
         for item in msg.content:
             if isinstance(item, StartSessionContent):
-                ctx.logger.info("Chat session started (msg_id=%s)", msg.msg_id)
+                # Tell ASI:One we accept photo attachments.
+                await ctx.send(sender, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
+                                                   content=[MetadataContent(type="metadata",
+                                                                            metadata={"attachments": "true"})]))
             elif isinstance(item, EndSessionContent):
-                ctx.logger.info("Chat session ended (msg_id=%s)", msg.msg_id)
+                ctx.logger.info("session ended")
 
-        user_text = extract_user_text(msg.content)
-        if not user_text:
+        text = extract_user_text(msg.content)
+        image_url = extract_image_url(msg.content)
+        if not text and not image_url:
             return
-
-        # 3. Non-blocking Merry Shipmas usage ping (only for real user text messages)
         track_shipmas_user(sender)
-        ctx.logger.info("Handling inbound text (%d chars)", len(user_text))
-
-        # 4. Run specialist workflow under the hard <15s SLA guard
-        reply_text = await handle_user_query(
-            user_text,
-            sender=sender,
-            track_usage=False,  # Already tracked in step 3
-        )
-
-        await ctx.send(
-            sender,
-            ChatMessage(
-                timestamp=datetime.now(timezone.utc),
-                msg_id=uuid4(),
-                content=[TextContent(type="text", text=reply_text)],
-            ),
-        )
+        ctx.logger.info("report: %d chars, photo=%s", len(text), bool(image_url))
+        reply = await handle_user_query(text, image_url=image_url, sender=sender)
+        await ctx.send(sender, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
+                                           content=[TextContent(type="text", text=reply)]))
 
     @chat_proto.on_message(ChatAcknowledgement)
     async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
-        ctx.logger.debug("Ack for %s", msg.acknowledged_msg_id)
+        ctx.logger.debug("ack %s", msg.acknowledged_msg_id)
 
     agent.include(chat_proto, publish_manifest=True)
     return agent
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Merry Shipmas Fetch.ai uAgent starter")
-    parser.add_argument(
-        "--local-test",
-        type=str,
-        default=None,
-        help="Run a single query locally and print the structured reply without starting uAgents.",
-    )
-    args = parser.parse_args()
+def start_web_thread() -> None:
+    import uvicorn
 
+    port = int(os.getenv("PORT", os.getenv("WEB_PORT", "8000")))
+    t = threading.Thread(target=uvicorn.run, args=("web:app",),
+                         kwargs={"host": "0.0.0.0", "port": port, "log_level": "warning"}, daemon=True)
+    t.start()
+    LOGGER.info("web map on :%d (public: %s)", port, config.PUBLIC_BASE_URL)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="CityPulse agent")
+    ap.add_argument("--local-test", type=str, default=None)
+    ap.add_argument("--image-url", type=str, default=None)
+    ap.add_argument("--web-only", action="store_true")
+    args = ap.parse_args()
+
+    pipeline.init()
     if args.local_test is not None:
-        output = asyncio.run(handle_user_query(args.local_test, track_usage=False))
-        print(output)
+        print(asyncio.run(handle_user_query(args.local_test, image_url=args.image_url, sender="local-tester")))
+        return
+    if args.web_only:
+        import uvicorn
+
+        uvicorn.run("web:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
         return
 
+    start_web_thread()
     agent = create_uagent()
-    print(f"Starting Fetch.ai agent: {agent.name}")
-    print(f"Agentverse address: {agent.address}")
+    print(f"Starting {agent.name}: {agent.address}")
     print(f"Agentverse profile: https://agentverse.ai/agents/details/{agent.address}/profile")
     agent.run()
 

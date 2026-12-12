@@ -1,0 +1,187 @@
+"""Offline tests: Nominatim and Nebius are mocked, wards come from a tiny synthetic file."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+
+from citypulse import classify, config, geocode, pipeline, priority, store, wards
+
+PLACES = {
+    "marathahalli bridge": (12.95600, 77.70150, "Marathahalli", "Outer Ring Road"),
+    "marathahalli": (12.95600, 77.70150, "Marathahalli", "Outer Ring Road"),
+    "forum mall, koramangala": (12.93450, 77.61120, "Koramangala", "Hosur Road"),
+    "indiranagar": (12.97840, 77.64080, "Indiranagar", "100 Feet Road"),
+}
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setattr(config, "NEBIUS_API_KEY", "")
+    monkeypatch.setattr(config, "PUBLIC_BASE_URL", "https://citypulse.test")
+    store.reset_for_tests()
+    calls = []
+
+    async def fake_nominatim(q, client):
+        calls.append(q)
+        hit = PLACES.get(q.lower())
+        if not hit:
+            return None
+        return {"lat": hit[0], "lon": hit[1], "display_name": q, "locality": hit[2], "road": hit[3]}
+
+    monkeypatch.setattr(geocode, "_nominatim", fake_nominatim)
+    # Synthetic ward covering Marathahalli only.
+    gj = {"type": "FeatureCollection", "features": [{
+        "type": "Feature",
+        "properties": {"ward_no": "85", "ward_name": "Marathahalli", "corporation": "Bengaluru East"},
+        "geometry": {"type": "Polygon", "coordinates": [[[77.69, 12.94], [77.72, 12.94], [77.72, 12.97],
+                                                          [77.69, 12.97], [77.69, 12.94]]]}}]}
+    p = tmp_path / "wards.geojson"
+    p.write_text(json.dumps(gj))
+    wards.load(p)
+    yield calls
+
+
+def run(text, **kw):
+    return asyncio.run(pipeline.run_specialist_task(text, **kw))
+
+
+def test_place_extraction():
+    assert geocode.extract_place("Pothole near Marathahalli bridge, two-wheelers swerving") == "Marathahalli bridge"
+    assert geocode.extract_place("Garbage dumped opposite Forum Mall, Koramangala") == "Forum Mall, Koramangala"
+    assert geocode.extract_coords("light out at 12.9352, 77.6245") == (12.9352, 77.6245)
+
+
+def test_keyword_classify():
+    c = classify.keyword_classify("Huge pothole near school, two-wheelers swerving")
+    assert c["category"] == "pothole" and c["severity"] >= 4
+    assert classify.keyword_classify("streetlight not working")["category"] == "streetlight"
+    assert classify.keyword_classify("hello there")["category"] == "other"
+
+
+def test_first_report_then_merge_then_same_reporter():
+    r1 = run("Pothole near Marathahalli bridge, two-wheelers swerving", sender="agent1qa")
+    t = r1["text"]
+    assert "CityPulse · Incident #CP-1001" in t
+    assert "Ward 85 (Marathahalli)" in t
+    assert "Bengaluru East City Corporation · Road Infrastructure" in t
+    assert "First report here" in t
+    assert "https://citypulse.test/incident/CP-1001" in t
+
+    r2 = run("big pothole at marathahalli bridge", sender="agent1qb")
+    assert r2["incident_id"] == 1001 and r2["merged"]
+    assert "You're report #2" in r2["text"]
+
+    r3 = run("Pothole near Marathahalli bridge", sender="agent1qb")
+    assert "You already reported this one" in r3["text"]
+    inc = store.get_incident(1001)
+    assert inc["report_count"] == 2
+    assert len(store.get_reports(1001)) == 2
+
+
+def test_different_category_same_spot_is_new_incident():
+    run("Pothole near Marathahalli bridge", sender="a")
+    r = run("Garbage dumped near Marathahalli bridge", sender="b")
+    assert r["incident_id"] == 1002 and not r["merged"]
+
+
+def test_far_away_or_old_is_not_merged(monkeypatch):
+    run("Pothole near Marathahalli bridge", sender="a")
+    # Age the incident past the 30-day window.
+    store.update_incident(1001, {"last_seen": time.time() - 31 * 86400})
+    r = run("Pothole near Marathahalli bridge", sender="b")
+    assert r["incident_id"] == 1002
+    # ~110 m away: outside 75 m.
+    r = run("Pothole at 12.95700, 77.70150", sender="c")
+    assert r["incident_id"] == 1003
+
+
+def test_outside_wards_uses_osm_locality():
+    r = run("Garbage dumped near Forum Mall, Koramangala", sender="a")
+    assert "Koramangala ward" in r["text"]
+    assert "GBA · Solid Waste Management" in r["text"]
+
+
+def test_unknown_place_asks_for_landmark():
+    r = run("pothole near nowhereville", sender="a")
+    assert "couldn't pin" in r["text"]
+    assert store.stats()["total"] == 0
+
+
+def test_status_near_and_show():
+    run("Pothole near Marathahalli bridge", sender="a")
+    r = run("status near Marathahalli")
+    assert "CP-1001" in r["text"]
+    r = run("CP-1001")
+    assert "Incident #CP-1001" in r["text"] and "status: open" in r["text"]
+    assert "Send a photo" in run("help")["text"]
+
+
+def test_priority_explainable():
+    now = time.time()
+    p = priority.score(severity=4, report_count=3, first_seen=now - 9 * 86400, last_seen=now,
+                       texts=["near the junction"], now=now)
+    assert p["level"] in ("HIGH", "CRITICAL")
+    assert "3 reports" in p["reasons"] and "near junction" in p["reasons"]
+    low = priority.score(severity=1, report_count=1, first_seen=now - 10 * 86400, last_seen=now - 10 * 86400,
+                         texts=[""], now=now)
+    assert low["level"] == "LOW"
+
+
+def test_vision_result_used(monkeypatch):
+    monkeypatch.setattr(config, "NEBIUS_API_KEY", "k")
+
+    async def fake_chat(model, content, timeout):
+        assert content[1]["image_url"]["url"] == "https://img.test/p.jpg"
+        return '```json\n{"category":"garbage","severity":5,"short_description":"Large garbage heap blocking footpath","is_civic_issue":true}\n```'
+
+    monkeypatch.setattr(classify, "_chat", fake_chat)
+    r = run("near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
+    assert "Garbage" in r["text"] and "Severity 5/5" in r["text"]
+    assert "Large garbage heap" in r["text"]
+    assert r["model"] == config.NEBIUS_VISION_MODEL
+
+
+def test_vision_timeout_falls_back(monkeypatch):
+    monkeypatch.setattr(config, "NEBIUS_API_KEY", "k")
+
+    async def boom(*a, **k):
+        raise TimeoutError()
+
+    monkeypatch.setattr(classify, "_chat", boom)
+    r = run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
+    assert "Pothole" in r["text"] and "keyword-rules" in r["text"]
+
+
+def test_kml_wards(tmp_path):
+    kml = """<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>
+    <name>12 - Test Ward</name><ExtendedData><SchemaData>
+    <SimpleData name="Corporation">Bengaluru Central</SimpleData></SchemaData></ExtendedData>
+    <Polygon><outerBoundaryIs><LinearRing><coordinates>77.5,12.9,0 77.6,12.9,0 77.6,13.0,0 77.5,13.0,0 77.5,12.9,0
+    </coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>"""
+    p = tmp_path / "w.kml"
+    p.write_text(kml)
+    assert wards.load(p) == 1
+    w = wards.lookup(12.95, 77.55)
+    assert (w.number, w.name, w.corporation) == ("12", "Test Ward", "Bengaluru Central")
+    assert wards.lookup(12.95, 77.65) is None
+
+
+def test_web(monkeypatch):
+    from fastapi.testclient import TestClient
+    import web
+
+    run("Pothole near Marathahalli bridge <script>", sender="a")
+    with TestClient(web.app) as c:
+        assert c.get("/api/health").json()["ok"]
+        assert c.get("/api/stats").json()["total"] == 1
+        items = c.get("/api/incidents").json()
+        assert items[0]["code"] == "CP-1001" and "reporter_hash" not in items[0]
+        page = c.get("/incident/CP-1001")
+        assert page.status_code == 200 and "<script>" not in page.text.split("<main>")[1].split("</main>")[0]
+        assert c.get("/").status_code == 200
+        assert c.get("/incident/CP-9999").status_code == 404
