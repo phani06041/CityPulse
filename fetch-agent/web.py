@@ -89,57 +89,85 @@ HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
-:root{{--bg:#f6f7f9;--fg:#15181d;--mut:#5c6370;--card:#fff;--line:#e3e6ea;
---crit:#b3261e;--high:#e8590c;--med:#d9a400;--low:#2f9e44;--acc:#1c64f2}}
-*{{box-sizing:border-box}}body{{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}}
-header{{padding:14px 18px;background:var(--card);border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}}
-header h1{{margin:0;font-size:20px}} header p{{margin:0;color:var(--mut)}} a{{color:var(--acc)}}
-main{{max-width:1150px;margin:0 auto;padding:16px}}
-.tiles{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}}
-.tile{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}}
-.tile b{{display:block;font-size:26px}} .tile span{{color:var(--mut);font-size:13px}}
-#map{{height:520px;border-radius:10px;border:1px solid var(--line)}}
-.list{{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:10px}}
-.row{{display:flex;gap:10px;padding:9px 14px;border-top:1px solid var(--line);align-items:center}} .row:first-child{{border-top:0}}
+:root{{--bg:#fff8f0;--fg:#1d1537;--mut:#6b5f86;--card:#fff;--line:#eadff7;
+--crit:#e11d48;--high:#f97316;--med:#eab308;--low:#16a34a;--acc:#7c3aed}}
+*{{box-sizing:border-box}}body{{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);
+background:radial-gradient(1200px 500px at 0% 0%,#ffe4f1 0,transparent 60%),radial-gradient(1000px 500px at 100% 0%,#dbeafe 0,transparent 60%),
+radial-gradient(900px 600px at 50% 100%,#dcfce7 0,transparent 60%),var(--bg);min-height:100vh}}
+header{{padding:16px 20px;background:linear-gradient(100deg,#7c3aed,#db2777 45%,#f97316 80%,#facc15);color:#fff;display:flex;gap:12px;align-items:center;flex-wrap:wrap;box-shadow:0 6px 24px #db277744}}
+header h1{{margin:0;font-size:24px;letter-spacing:.3px;text-shadow:0 2px 8px #0003}} header p{{margin:0;color:#fff;opacity:.92}} a{{color:var(--acc)}}
+main{{max-width:1150px;margin:0 auto;padding:18px}}
+.tiles{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:16px}}
+.tile{{color:#fff;border-radius:16px;padding:14px 16px;box-shadow:0 8px 20px #0000001a;position:relative;overflow:hidden}}
+.tile:after{{content:"";position:absolute;right:-18px;top:-18px;width:80px;height:80px;border-radius:50%;background:#ffffff26}}
+.tile b{{display:block;font-size:32px;line-height:1.1}} .tile span{{font-size:13px;opacity:.95;font-weight:600}} .tile i{{font-style:normal;font-size:22px;float:right}}
+.t0{{background:linear-gradient(135deg,#7c3aed,#c026d3)}} .t1{{background:linear-gradient(135deg,#0ea5e9,#2563eb)}}
+.t2{{background:linear-gradient(135deg,#10b981,#059669)}} .t3{{background:linear-gradient(135deg,#f97316,#e11d48)}}
+.t4{{background:linear-gradient(135deg,#f59e0b,#d97706)}}
+#map{{height:520px;border-radius:16px;border:3px solid #fff;box-shadow:0 8px 28px #7c3aed33}}
+.list{{margin-top:16px;background:var(--card);border-radius:16px;overflow:hidden;box-shadow:0 8px 24px #7c3aed1f}}
+.row{{display:flex;gap:10px;padding:10px 14px;border-top:1px solid var(--line);align-items:center;border-left:5px solid #c4b5fd;transition:background .15s}}
+.row:first-child{{border-top:0}} a.row:hover{{background:#faf5ff}}
+.row.rCRITICAL{{border-left-color:var(--crit)}} .row.rHIGH{{border-left-color:var(--high)}} .row.rMEDIUM{{border-left-color:var(--med)}} .row.rLOW{{border-left-color:var(--low)}}
+.emo{{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#fde68a,#fbcfe8);font-size:18px;flex:none}}
 .pill{{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;color:#fff;white-space:nowrap}}
 .CRITICAL{{background:var(--crit)}} .HIGH{{background:var(--high)}} .MEDIUM{{background:var(--med)}} .LOW{{background:var(--low)}}
 .demo{{background:#888}} .mut{{color:var(--mut)}} .grow{{flex:1}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}}
-blockquote{{margin:8px 0;padding:10px 14px;background:#f1f4f8;border-left:4px solid var(--acc);border-radius:6px}}
+.card{{background:var(--card);border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 8px 24px #7c3aed1f;border-top:5px solid transparent;
+border-image:linear-gradient(90deg,#7c3aed,#db2777,#f97316,#facc15,#10b981,#0ea5e9) 1 0 0 0}}
+blockquote{{margin:8px 0;padding:10px 14px;background:linear-gradient(90deg,#f5f3ff,#fdf2f8);border-left:4px solid var(--acc);border-radius:8px}}
 .photos img{{max-width:240px;max-height:180px;border-radius:8px;margin:4px;border:1px solid var(--line)}}
-button{{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer}}
+button{{font:inherit;padding:7px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;cursor:pointer;font-weight:600}}
+button:hover{{filter:brightness(1.05);transform:translateY(-1px)}}
+#rs{{background:linear-gradient(135deg,#7c3aed,#db2777)!important;border:0!important}} #asi{{background:linear-gradient(135deg,#111827,#4338ca)!important;border:0!important}}
+#loc{{background:#ecfeff;border-color:#a5f3fc}}
+.pager{{display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;margin:14px 0}}
+.pager button{{min-width:38px;border-radius:99px;border-color:#ddd6fe;color:#5b21b6}}
+.pager button.on{{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff;border:0}}
+.pager button:disabled{{opacity:.4;cursor:default;transform:none}}
 footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
-@media (max-width:700px){{.tiles{{grid-template-columns:repeat(2,1fr)}} #map{{height:380px}}}}
+@media (max-width:900px){{.tiles{{grid-template-columns:repeat(3,1fr)}}}}
+@media (max-width:700px){{.tiles{{grid-template-columns:repeat(2,1fr)}} .tiles .t0{{grid-column:1/-1}} #map{{height:380px}}}}
 </style></head><body>
-<header><h1>🏙️ <a href="/" style="color:inherit;text-decoration:none">CityPulse</a></h1>
+<header><h1>🏙️ <a href="/" style="color:#fff;text-decoration:none">CityPulse</a></h1>
 <p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p>
-<a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener" style="margin-left:auto;background:#111;color:#fff;padding:7px 14px;border-radius:8px;text-decoration:none;font-weight:600">💬 Raise a complaint on ASI:One</a></header>"""
+<a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener" style="margin-left:auto;background:#fff;color:#7c3aed;padding:8px 16px;border-radius:99px;text-decoration:none;font-weight:700;box-shadow:0 4px 14px #0002">💬 Raise a complaint on ASI:One</a></header>"""
 
 FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-bengaluru">@citypulse-bengaluru on ASI:One</a>.
 Map data © OpenStreetMap contributors. Items marked <span class="pill demo">demo</span> are sample data.</footer></body></html>"""
 
 MAP_JS = """
-const COL={CRITICAL:'#b3261e',HIGH:'#e8590c',MEDIUM:'#d9a400',LOW:'#2f9e44'};
+const COL={CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'};
 const map=L.map('map').setView([12.9716,77.5946],11);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 fetch('/api/incidents').then(r=>r.json()).then(items=>{
-  const list=document.getElementById('list'); const pts=[];
+  const list=document.getElementById('list'); const pts=[]; const rows=[];
   items.forEach(i=>{
     const r=6+Math.min(i.reports,8)*2;
-    L.circleMarker([i.lat,i.lon],{radius:r,color:COL[i.priority]||'#555',fillOpacity:.55,weight:2})
+    L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2})
      .addTo(map).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
        ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
     pts.push([i.lat,i.lon]);
-    const d=document.createElement('a'); d.className='row'; d.href='/incident/'+encodeURIComponent(i.code); d.style.textDecoration='none'; d.style.color='inherit';
-    d.innerHTML=`<span>${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
+    const d=document.createElement('a'); d.className='row r'+i.priority; d.href='/incident/'+encodeURIComponent(i.code); d.style.textDecoration='none'; d.style.color='inherit';
+    d.innerHTML=`<span class="emo">${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
       <span class="mut">${i.ward?'· '+esc(i.ward):''}</span></span>
       <span class="mut">${i.reports} report${i.reports>1?'s':''}</span>
       ${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`;
-    list.appendChild(d);
+    rows.push(d);
   });
   if(pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14});
-  if(!items.length) list.innerHTML='<div class="row mut">No reports yet.</div>';
+  if(!items.length){ list.innerHTML='<div class="row mut">No reports yet.</div>'; return; }
+  const PER=10, pages=Math.ceil(rows.length/PER), pager=document.getElementById('pager');
+  const show=p=>{ list.replaceChildren(...rows.slice(p*PER,(p+1)*PER));
+    if(pages<2){ pager.innerHTML=''; return; }
+    let h=`<button ${p?'':'disabled'} data-p="${p-1}">‹ Prev</button>`;
+    for(let k=0;k<pages;k++){ if(pages>7&&k>1&&k<pages-2&&Math.abs(k-p)>1){ if(!h.endsWith('…</span>')) h+='<span class="mut">…</span>'; continue; }
+      h+=`<button class="${k===p?'on':''}" data-p="${k}">${k+1}</button>`; }
+    h+=`<button ${p<pages-1?'':'disabled'} data-p="${p+1}">Next ›</button><span class="mut">${p*PER+1}–${Math.min(rows.length,(p+1)*PER)} of ${rows.length}</span>`;
+    pager.innerHTML=h;
+    pager.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>{ show(+b.dataset.p); list.scrollIntoView({behavior:'smooth',block:'start'}); }); };
+  show(0);
 });
 """
 
@@ -335,12 +363,15 @@ $('rf').onsubmit=async e=>{ e.preventDefault(); const t0=Date.now(); $('rs').dis
 def index():
     s = store.stats()
     tiles = "".join(
-        f'<div class="tile"><b>{v}</b><span>{k}</span></div>'
-        for k, v in (("Incidents", s["total"]), ("High priority, open", s["high"]),
-                     ("Duplicate reports merged", s["merged"]), ("Recurring after fix", s["recurring"]))
-    )
+        f'<div class="tile t{n}"><i>{icon}</i><b>{v:,}</b><span>{k}</span></div>'
+        for n, (icon, k, v) in enumerate((
+            ("📣", "Total reports (incl. duplicates)", s["reports"]),
+            ("📍", "Unique incidents", s["total"]),
+            ("🔁", "Duplicate reports merged", s["merged"]),
+            ("🚨", "High priority, open", s["high"]),
+            ("♻️", "Recurring after fix", s["recurring"]))))
     return HEAD.format(title="CityPulse · Bengaluru civic issues map") + f"""
-<main>{REPORT_FORM}<div class="tiles">{tiles}</div><div id="map"></div><div class="list" id="list"></div></main>
+<main>{REPORT_FORM}<div class="tiles">{tiles}</div><div id="map"></div><div class="list" id="list"></div><div class="pager" id="pager"></div></main>
 <script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
 
 
@@ -376,7 +407,7 @@ def incident_page(code: str):
 <div class="list">{rows}</div>
 </main>
 <script>
-const d={data};const COL={{CRITICAL:'#b3261e',HIGH:'#e8590c',MEDIUM:'#d9a400',LOW:'#2f9e44'}};
+const d={data};const COL={{CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'}};
 const map=L.map('map').setView([d.lat,d.lon],17);
 L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',{{maxZoom:19,attribution:'© OpenStreetMap'}}).addTo(map);
 L.circle([d.lat,d.lon],{{radius:{int(config.DEDUPE_RADIUS_M)},color:COL[d.pr]||'#555',fillOpacity:.15}}).addTo(map);
