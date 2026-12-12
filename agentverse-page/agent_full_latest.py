@@ -536,7 +536,7 @@ def help_card():
         {"type": "input", "name": "issue", "kind": "text", "label": "What and where?",
          "placeholder": "Pothole near Marathahalli bridge, two-wheelers swerving", "multiline": True},
         {"type": "group", "direction": "row", "gap": 2, "children": [
-            _btn("🕳️ Pothole", {"action": "report", "category": "pothole"}, primary=True),
+            _btn("🕳️ Pothole", {"action": "report", "category": "pothole"}),
             _btn("🗑️ Garbage", {"action": "report", "category": "garbage"}),
             _btn("💡 Streetlight", {"action": "report", "category": "streetlight"}),
             _btn("🚰 Other issue", {"action": "report", "category": "other"})]},
@@ -566,7 +566,7 @@ def incident_card(inc):
         {"type": "image", "src": _map_image(inc), "alt": f"Map of {c}"},
         {"type": "text", "value": f"Route to: {inc.get('department') or route(inc['category'])}"},
         {"type": "group", "direction": "row", "gap": 2, "children": [
-            _btn("🙋 Me too", {"action": "me_too", "code": c}, primary=True),
+            _btn("🙋 Me too", {"action": "me_too", "code": c}),
             _btn("✅ It's fixed", {"action": "fixed", "code": c})]},
         {"type": "input", "name": "ticket", "kind": "text", "label": "Filed it with GBA? Ticket number",
          "placeholder": "e.g. 1234567"},
