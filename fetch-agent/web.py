@@ -48,7 +48,7 @@ def _public(inc: dict) -> dict:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "citypulse", "wards_loaded": wards.describe()["count"]}
+    return {"ok": True, "service": "citypulse", "db": store.backend(), "wards_loaded": wards.describe()["count"]}
 
 
 @app.get("/api/stats")

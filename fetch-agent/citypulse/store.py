@@ -7,6 +7,7 @@ import hmac
 import json
 import math
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,37 +58,113 @@ CREATE TABLE IF NOT EXISTS geocache (
 """
 
 FIRST_INCIDENT_ID = 1001  # shows as CP-1001
-_ready = False
+
+# One shared connection, guarded by a lock: the agent loop and the web thread both use it.
+# Backends:
+#   - local SQLite file (default; fine on a machine with a persistent disk)
+#   - Turso via libsql embedded replica when TURSO_DATABASE_URL is set: reads come from a
+#     local copy, writes go to Turso, so reports survive Render free-tier restarts.
+_lock = threading.RLock()
+_con = None
+_backend = ""
 
 
 def _db_path() -> str:
     return config.DB_PATH
 
 
+class Row(dict):
+    """dict that also allows row[0], like sqlite3.Row."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+class _Cursor:
+    def __init__(self, cur):
+        self._cur = cur
+
+    @property
+    def lastrowid(self):
+        return self._cur.lastrowid
+
+    def _row(self, t):
+        if t is None:
+            return None
+        cols = [d[0] for d in self._cur.description]
+        return Row(zip(cols, t))
+
+    def fetchone(self):
+        return self._row(self._cur.fetchone())
+
+    def fetchall(self):
+        return [self._row(t) for t in self._cur.fetchall()]
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class _Conn:
+    def __init__(self, raw):
+        self.raw = raw
+
+    def execute(self, sql, params=()):
+        return _Cursor(self.raw.execute(sql, params))
+
+    def executemany(self, sql, seq):
+        return self.raw.executemany(sql, seq)
+
+
+def _open():
+    global _backend
+    Path(_db_path()).parent.mkdir(parents=True, exist_ok=True)
+    if config.TURSO_DATABASE_URL:
+        import libsql  # pip install libsql
+
+        raw = libsql.connect(_db_path(), sync_url=config.TURSO_DATABASE_URL,
+                             auth_token=config.TURSO_AUTH_TOKEN)
+        raw.sync()
+        _backend = "turso"
+    else:
+        raw = sqlite3.connect(_db_path(), timeout=10, check_same_thread=False)
+        raw.execute("PRAGMA journal_mode=WAL")
+        _backend = "sqlite"
+    raw.executescript(SCHEMA)
+    if not raw.execute("SELECT 1 FROM sqlite_sequence WHERE name='incidents'").fetchone():
+        raw.execute("INSERT INTO sqlite_sequence(name, seq) VALUES ('incidents', ?)", (FIRST_INCIDENT_ID - 1,))
+    raw.commit()
+    return raw
+
+
 @contextmanager
 def connect():
-    global _ready
-    Path(_db_path()).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(_db_path(), timeout=10)
-    con.row_factory = sqlite3.Row
-    try:
-        if not _ready:
-            con.execute("PRAGMA journal_mode=WAL")
-            con.executescript(SCHEMA)
-            if not con.execute("SELECT 1 FROM sqlite_sequence WHERE name='incidents'").fetchone():
-                con.execute("INSERT INTO sqlite_sequence(name, seq) VALUES ('incidents', ?)",
-                            (FIRST_INCIDENT_ID - 1,))
-            con.commit()
-            _ready = True
-        yield con
-        con.commit()
-    finally:
-        con.close()
+    global _con
+    with _lock:
+        if _con is None:
+            _con = _open()
+        try:
+            yield _Conn(_con)
+            _con.commit()
+        except Exception:
+            _con.rollback()
+            raise
+
+
+def backend() -> str:
+    return _backend
 
 
 def reset_for_tests() -> None:
-    global _ready
-    _ready = False
+    global _con
+    with _lock:
+        if _con is not None:
+            try:
+                _con.close()
+            except Exception:
+                pass
+        _con = None
 
 
 def code(incident_id: int) -> str:

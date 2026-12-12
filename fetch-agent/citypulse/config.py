@@ -23,6 +23,10 @@ def _f(name: str, default: float) -> float:
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Turso (free hosted SQLite). When set, DB_PATH is only a local replica.
+TURSO_DATABASE_URL = os.getenv("TURSO_DATABASE_URL", "").strip()
+TURSO_AUTH_TOKEN = os.getenv("TURSO_AUTH_TOKEN", "").strip()
+
 DB_PATH = os.getenv("CITYPULSE_DB", str(ROOT / "data" / "citypulse.db"))
 # GBA ward boundaries. KML or GeoJSON, both work. See README "Ward boundaries".
 WARDS_PATH = os.getenv("CITYPULSE_WARDS", str(ROOT / "data" / "wards.kml"))

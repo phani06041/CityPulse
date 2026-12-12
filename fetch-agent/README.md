@@ -36,11 +36,28 @@ pip install -r requirements-dev.txt && python -m pytest -q tests
 
 Web routes: `/` map + counts, `/incident/CP-1001`, `/api/health`, `/api/stats`, `/api/incidents`, `/api/incident/CP-1001`.
 
+## Database (Turso, free)
+
+Render's free tier wipes the disk on every deploy and restart, so reports are kept in a free
+[Turso](https://turso.tech) database. Locally, leave the Turso vars blank and a plain SQLite file is used.
+
+```bash
+# once, on your machine (Turso CLI: https://docs.turso.tech/cli/installation)
+turso auth signup            # or: turso auth login
+turso db create citypulse
+turso db show citypulse --url        # -> TURSO_DATABASE_URL (libsql://...)
+turso db tokens create citypulse     # -> TURSO_AUTH_TOKEN
+```
+
+Put both values in Render's environment (and in `.env` if you want local runs to use it too).
+`/api/health` shows `"db": "turso"` when it is connected. The app keeps a local replica in
+`data/citypulse.db`: reads are local, writes go to Turso, and the replica is re-synced at startup.
+
 ## Ward boundaries
 
 Bengaluru has been five GBA city corporations with 369 wards since the Nov 2025 notification.
 Download **"Final Wards Map - 369 Wards" (KML)** from OpenCity's
-[GBA Wards Delimitation 2025](https://data.opencity.in/dataset/gba-wards-delimitation-2025) and save it as `data/wards.kml`.
+[GBA Wards Delimitation 2025](https://data.opencity.in/dataset/gba-wards-delimitation-2025) and save it as `data/wards.kml`, then **commit it** (about 2.4 MB) so Render deploys it.
 Then check that the names were read correctly:
 
 ```bash
