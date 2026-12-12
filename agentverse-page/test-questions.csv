@@ -1,0 +1,9 @@
+question,expected_response
+"Pothole near Marathahalli bridge, two-wheelers swerving","A CityPulse card with category pothole, place Marathahalli, a priority score, a department, a ready-to-file complaint and a map link"
+"Garbage dumped on the footpath outside Indiranagar metro station","A card with category garbage, place Indiranagar, department for solid waste, complaint text and map link"
+"Streetlight not working on 80 Feet Road Koramangala for a week","A card with category streetlight, place Koramangala, electrical department, complaint text and map link"
+"Water logging at Silk Board junction after rain","A card with category flooding or drainage, place Silk Board, priority reasons mentioning the junction"
+"help","A short guide explaining how to send a photo and one line, plus status and incident lookup commands"
+"status near Indiranagar","A list of top open issues within 2 km of Indiranagar, or a note that there are none"
+"CP-1001","Details of incident CP-1001 with category, place, report count, status and map link, or a not-found note"
+"Broken footpath slab near Jayanagar 4th Block bus stop, elderly people tripping","A card with category footpath, place Jayanagar, priority and complaint text"
