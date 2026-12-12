@@ -61,5 +61,8 @@ NOMINATIM_UA = os.getenv("NOMINATIM_USER_AGENT", f"CityPulse/0.1 (+{PUBLIC_BASE_
 # Greater Bengaluru bounding box: left, top, right, bottom (lon, lat, lon, lat).
 BLR_VIEWBOX = "77.37,13.18,77.85,12.73"
 
+# Admin actions (delete a stray incident, mark demo/fixed) need this token. Blank = disabled.
+ADMIN_TOKEN = os.getenv("CITYPULSE_ADMIN_TOKEN", "").strip()
+
 # Salt for hashing reporter ids before storage. Set a private value in production.
 REPORTER_SALT = os.getenv("CITYPULSE_REPORTER_SALT", "citypulse-dev-salt")

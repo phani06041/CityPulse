@@ -15,6 +15,7 @@ PLACES = {
     "marathahalli": (12.95600, 77.70150, "Marathahalli", "Outer Ring Road"),
     "forum mall, koramangala": (12.93450, 77.61120, "Koramangala", "Hosur Road"),
     "indiranagar": (12.97840, 77.64080, "Indiranagar", "100 Feet Road"),
+    "outer ring road, bellandur": (12.92580, 77.67630, "Bellandur", "Outer Ring Road"),
 }
 
 
@@ -53,6 +54,39 @@ def run(text, **kw):
 def test_place_extraction():
     assert geocode.extract_place("Pothole near Marathahalli bridge, two-wheelers swerving") == "Marathahalli bridge"
     assert geocode.extract_place("Garbage dumped opposite Forum Mall, Koramangala") == "Forum Mall, Koramangala"
+    assert geocode.extract_places("Big hole on Outer Ring Road near Bellandur flyover, see photo") == \
+        ["Outer Ring Road", "Bellandur flyover"]
+    assert geocode.extract_places("Garbage pile on 80 Feet Road, Koramangala 4th Block, smelling for days") == \
+        ["80 Feet Road", "Koramangala 4th Block"]
+    assert geocode.extract_places("garbage near HSR layout sector 2 bus stop since 5 days") == ["HSR layout sector 2 bus stop"]
+    assert geocode.extract_places("huge pothole near Silk Board junction. bikes falling in the night") == ["Silk Board junction"]
+    assert geocode._candidates(["Outer Ring Road", "Bellandur flyover"]) == [
+        "Outer Ring Road, Bellandur flyover", "Bellandur flyover", "Outer Ring Road, Bellandur", "Bellandur"]
+
+
+def test_fallback_queries_without_alias(env, monkeypatch):
+    # With no alias, the "road, area" query is the one that finds it.
+    monkeypatch.setattr(geocode, "_ALIASES", [])
+    r = run("Big hole on Outer Ring Road near Bellandur flyover, see photo", sender="z")
+    assert "Incident #CP-1001" in r["text"] and "Pothole" in r["text"]
+    assert env == ["Outer Ring Road, Bellandur flyover", "Bellandur flyover", "Outer Ring Road, Bellandur"]
+
+
+def test_fallback_queries_find_bellandur(env):
+    r = run("Big hole on Outer Ring Road near Bellandur flyover, see photo", sender="a")
+    assert "Incident #CP-1001" in r["text"]
+    assert "📍 Outer Ring Road, Bellandur flyover" in r["text"]
+    assert "Pothole" in r["text"]
+
+
+def test_old_mentions_cleaned_on_startup():
+    run("Pothole near Marathahalli bridge", sender="a")
+    store.update_incident(1001, {"complaint": "Pothole. Citizen's note: “@citypulse-blr Pothole near X”."})
+    with store.connect() as con:
+        con.execute("UPDATE reports SET text='@citypulse-blr Pothole near Marathahalli bridge'")
+    pipeline._clean_old_mentions()
+    assert "@" not in store.get_incident(1001)["complaint"]
+    assert store.get_reports(1001)[0]["text"] == "Pothole near Marathahalli bridge"
     assert geocode.extract_coords("light out at 12.9352, 77.6245") == (12.9352, 77.6245)
 
 
@@ -283,6 +317,27 @@ def test_landmark_aliases_and_nested_place(env):
     assert abs(inc["lat"] - 12.9177) < 0.001 and abs(inc["lon"] - 77.6238) < 0.001
     assert "Central Silk Board" in r["text"]
     # "on <road> near <landmark>" → the landmark, without "see photo".
-    assert geocode.extract_place("Big hole on Outer Ring Road near Bellandur flyover, see photo") == "Bellandur flyover"
+    assert geocode.extract_place("Big hole on Outer Ring Road near Bellandur flyover, see photo") == \
+        "Outer Ring Road, Bellandur flyover"
     r2 = run("Big hole on Outer Ring Road near Bellandur flyover, see photo", sender="b")
     assert r2.get("incident_id")
+
+
+def test_admin_actions(monkeypatch):
+    from fastapi.testclient import TestClient
+    import web
+
+    run("Pothole near Marathahalli bridge", sender="a")
+    run("Garbage dumped opposite Forum Mall, Koramangala", sender="b")
+    with TestClient(web.app) as c:
+        url = "/api/admin/incident/CP-1001"
+        assert c.post(url, json={"action": "delete"}).status_code == 403  # disabled without a token
+        monkeypatch.setattr(config, "ADMIN_TOKEN", "s3cret")
+        assert c.post(url, json={"action": "delete"}, headers={"X-Admin-Token": "nope"}).status_code == 403
+        h = {"X-Admin-Token": "s3cret"}
+        assert c.post("/api/admin/incident/CP-1002", json={"action": "demo"}, headers=h).json()["ok"]
+        assert store.get_incident(1002)["is_demo"] == 1
+        assert c.post(url, json={"action": "delete"}, headers=h).json()["ok"]
+        assert store.get_incident(1001) is None and store.get_reports(1001) == []
+        assert c.post(url, json={"action": "delete"}, headers=h).status_code == 404
+        assert c.post("/api/admin/incident/CP-1002", json={"action": "x"}, headers=h).status_code == 400

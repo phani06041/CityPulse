@@ -19,7 +19,7 @@ CATEGORIES = ("pothole", "garbage", "streetlight", "waterlogging", "footpath", "
 
 # Order matters: first match wins.
 _KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
-    ("pothole", ("pothole", "potholes", "crater", "road damage", "broken road", "road caved", "gundi")),
+    ("pothole", ("pothole", "potholes", "big hole", "huge hole", "deep hole", "hole in the road", "crater", "road damage", "broken road", "road caved", "gundi")),
     ("garbage", ("garbage", "trash", "waste", "dump", "litter", "kasa", "debris", "rubbish", "black spot")),
     ("streetlight", ("streetlight", "street light", "lamp post", "no light", "dark stretch", "light not working", "lights off")),
     ("waterlogging", ("waterlog", "flooded", "flooding", "drain", "overflow", "stagnant water", "sewage", "manhole")),

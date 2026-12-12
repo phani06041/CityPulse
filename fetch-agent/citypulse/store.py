@@ -324,3 +324,10 @@ def stats() -> dict:
                FROM incidents"""
         ).fetchone()
     return {k: int(row[k] or 0) for k in row.keys()}
+
+
+def delete_incident(incident_id: int) -> bool:
+    with connect() as con:
+        con.execute("DELETE FROM reports WHERE incident_id=?", (incident_id,))
+        cur = con.execute("DELETE FROM incidents WHERE id=?", (incident_id,))
+        return cur is not None

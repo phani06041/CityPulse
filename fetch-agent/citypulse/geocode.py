@@ -16,23 +16,128 @@ from . import config, store
 
 LOG = logging.getLogger("citypulse.geocode")
 
-_PLACE_RE = re.compile(
-    r"\b(?:near|at|in|on|opposite|opp\.?|behind|outside|beside|next to|in front of|around|by)\s+"
-    r"(?:the\s+)?(.+?)(?=[.;!?\n]| - | and | where | which |$)",
+_PREP_RE = re.compile(
+    r"\b(near|at|on|in front of|in|opposite|opp\.?|behind|outside|beside|next to|around|along|off)\s+(?:the\s+)?",
     re.I,
 )
 _COORD_RE = re.compile(r"(1[23]\.\d{3,})\s*,\s*(77\.\d{3,})")
 # Words that help a human but often make Nominatim miss.
 _LANDMARK_WORDS = re.compile(
     r"\b(bridge|flyover|signal|junction|circle|cross|main|stop|bus stop|metro station|metro|"
-    r"underpass|gate|corner|area|layout|stage|phase|block)\b",
+    r"underpass|gate|corner|area|layout|stage|phase|block|sector|\d+(?:st|nd|rd|th))\b",
     re.I,
 )
 _ISSUE_WORDS = re.compile(
-    r"\b(pothole|potholes|garbage|trash|waste|streetlight|street light|light|water|logging|"
-    r"footpath|huge|big|large|deep|dangerous|there is|there's|a|an|the|is|are|see|photo|pic|picture|image|attached)\b",
+    r"\b(pothole|potholes|hole|holes|crater|garbage|trash|waste|dump|pile|heap|streetlight|street light|"
+    r"light|lights|water|logging|waterlogging|drain|footpath|huge|big|large|deep|small|dangerous|broken|"
+    r"there is|there's|a|an|the|is|are|was|very|really)\b",
     re.I,
 )
+# Chat filler that is never a place.
+_NOISE_RE = re.compile(
+    r"\b(see|check|pls|please|plz|attached|photo|photos|pic|pics|picture|image|img|video|"
+    r"urgent|asap|help|fix|thanks|thank you)\b",
+    re.I,
+)
+_CLAUSE_WORDS = {"since", "for", "from", "till", "until", "today", "yesterday", "every", "when", "where",
+                 "which", "and", "but", "so", "because", "causing", "with"}
+_PLACE_ING = {"ring", "building", "wing", "king", "spring", "crossing", "parking", "landing", "bed"}
+_NOT_PLACE = {"traffic", "night", "morning", "evening", "rain", "days", "weeks", "months", "front",
+              "middle", "road", "the road", "area", "here", "there", "it", "this"}
+
+
+def _clean_phrase(seg: str) -> str:
+    seg = re.sub(r"<[^>]*>|[^\w\s.,'&/#-]", " ", seg)
+    seg = _NOISE_RE.sub(" ", seg)
+    seg = _ISSUE_WORDS.sub(" ", seg)
+    seg = re.sub(r"\s+", " ", seg).strip(" ,.'\"-")
+    if not seg or seg.lower() in _NOT_PLACE:
+        return ""
+    words = seg.split()
+    for k, w in enumerate(words):
+        lw = w.lower().strip(",.")
+        # A lowercase verb starts a clause ("two-wheelers swerving"); keep what came before it.
+        if lw in _CLAUSE_WORDS or (w.islower() and lw.endswith(("ing", "ed")) and lw not in _PLACE_ING):
+            seg = " ".join(words[:k]).strip(" ,.")
+            break
+    if not seg or seg.lower() in _NOT_PLACE:
+        return ""
+    if len(seg.split()) == 1 and seg.islower() and len(seg) < 4:
+        return ""
+    return seg
+
+
+def extract_places(text: str) -> list[str]:
+    """Place phrases in reading order, e.g. 'Big hole on ORR near Bellandur flyover, see photo'
+    -> ['ORR', 'Bellandur flyover']. Comma segments after a place count when they look like an area."""
+    t = _COORD_RE.sub(" ", (text or "").split("\n")[0])
+    # First sentence only; "St. Johns" / "Opp. Forum" are not sentence ends.
+    t = re.split(r"(?<!\bSt)(?<!\bDr)(?<!\bNo)(?<!\bOpp)(?<!\bopp)\.\s+|[;!?]", t)[0]
+    parts = _PREP_RE.split(t)
+    phrases: list[str] = []
+    if len(parts) == 1:
+        # No preposition: whatever survives after removing issue words may be the place.
+        segs = [_clean_phrase(x) for x in t.split(",")]
+        return [x for x in segs if x][:2]
+    # parts = [before, prep, after, prep, after, ...]
+    for i in range(2, len(parts), 2):
+        segs = parts[i].split(",")
+        first = _clean_phrase(segs[0])
+        if first and _PREP_RE.match(parts[i - 1] + " ") and parts[i - 1].lower() == "in" and first.lower() in _NOT_PLACE:
+            first = ""
+        if first:
+            phrases.append(first)
+        for extra in segs[1:]:
+            if any(w.islower() and w.endswith(("ing", "ed")) and w not in _PLACE_ING for w in extra.split()):
+                break  # trailing clause like ", two-wheelers swerving"
+            c = _clean_phrase(extra)
+            if c and len(c.split()) <= 4:
+                phrases.append(c)
+            else:
+                break
+    seen, out = set(), []
+    for p_ in phrases:
+        if p_.lower() not in seen:
+            seen.add(p_.lower())
+            out.append(p_[:80])
+    return out[:3]
+
+
+def extract_place(text: str) -> str:
+    """Human-readable place for the card, e.g. 'Outer Ring Road, Bellandur flyover'."""
+    return ", ".join(extract_places(text))[:120]
+
+
+def extract_coords(text: str) -> tuple[float, float] | None:
+    m = _COORD_RE.search(text or "")
+    return (float(m.group(1)), float(m.group(2))) if m else None
+
+
+def _simplify(p_: str) -> str:
+    out = re.sub(r"\s+", " ", _LANDMARK_WORDS.sub(" ", p_)).strip(" ,")
+    return re.sub(r"(\s+\d+)+$", "", out)
+
+
+def _candidates(phrases: list[str]) -> list[str]:
+    """Queries to try, most specific first: all phrases, landmark, landmark-area + road, area only."""
+    if not phrases:
+        return []
+    last = phrases[-1]
+    cands = [", ".join(phrases), last]
+    area = _simplify(last)
+    if len(phrases) > 1 and area:
+        cands.append(f"{phrases[0]}, {area}")
+    if area:
+        cands.append(area)
+    if len(phrases) > 1:
+        cands.append(_simplify(phrases[0]) or phrases[0])
+    seen, out = set(), []
+    for c in cands:
+        if c and c.lower() not in seen:
+            seen.add(c.lower())
+            out.append(c)
+    return out[:4]
+
 
 # Famous Bengaluru landmarks that Nominatim gets wrong or misses. Checked first.
 # (match words, canonical name, lat, lon, locality)
@@ -62,64 +167,6 @@ def alias_lookup(text: str) -> dict | None:
 
 _lock = asyncio.Lock()
 _last_call = 0.0
-
-
-def extract_place(text: str) -> str:
-    """Best guess at the place part of a one-line report."""
-    t = (text or "").strip()
-    m = _PLACE_RE.search(t)
-    if m:
-        found = m.group(1)
-        # "on Outer Ring Road near Bellandur flyover" → the landmark after the last near/at.
-        inner = list(_PLACE_RE.finditer(found))
-        if inner:
-            found = inner[-1].group(1)
-        segs = [x.strip(" .'\"") for x in found.split(",") if x.strip()]
-        place = segs[0] if segs else ""
-        # Keep a short area name after the comma ("Forum Mall, Koramangala"),
-        # drop a trailing clause ("..., two-wheelers swerving").
-        if len(segs) > 1 and _looks_like_area(segs[1]):
-            place = f"{place}, {segs[1]}"
-        return place[:120]
-    # No preposition: strip issue words and hope the rest is a place.
-    rest = _ISSUE_WORDS.sub(" ", t.split(",")[0])
-    return re.sub(r"\s+", " ", rest).strip()[:120]
-
-
-def _looks_like_area(seg: str) -> bool:
-    words = seg.split()
-    if not words or len(words) > 3:
-        return False
-    if any(w.lower().endswith(("ing", "ed")) for w in words):
-        return False
-    return not _ISSUE_WORDS.search(seg)
-
-
-def extract_coords(text: str) -> tuple[float, float] | None:
-    m = _COORD_RE.search(text or "")
-    return (float(m.group(1)), float(m.group(2))) if m else None
-
-
-def _candidates(place: str) -> list[str]:
-    out: list[str] = []
-    p = re.sub(r"\s+", " ", place).strip()
-    if p:
-        out.append(p)
-        simpler = re.sub(r"\s+", " ", _LANDMARK_WORDS.sub(" ", p)).strip()
-        if simpler and simpler.lower() != p.lower():
-            out.append(simpler)
-        if "," in p:
-            out.append(p.split(",")[-1].strip())  # the area, e.g. "Koramangala"
-        else:
-            words = simpler.split() if simpler else []
-            if len(words) > 1:
-                out.append(words[0])  # e.g. "Marathahalli"
-    seen, uniq = set(), []
-    for c in out:
-        if c.lower() not in seen:
-            seen.add(c.lower())
-            uniq.append(c)
-    return uniq[:3]
 
 
 async def _nominatim(query: str, client: httpx.AsyncClient) -> dict | None:
@@ -161,15 +208,13 @@ async def _nominatim(query: str, client: httpx.AsyncClient) -> dict | None:
 async def geocode(text: str) -> dict:
     """Return {ok, lat, lon, place, display_name, locality, source, latency_ms}. Never raises."""
     started = time.perf_counter()
-    place = extract_place(text)
+    phrases = extract_places(text)
+    place = ", ".join(phrases)[:120]
     base = {"ok": False, "place": place, "lat": None, "lon": None, "display_name": "",
             "locality": "", "road": "", "source": "none"}
 
     coords = extract_coords(text)
     if coords:
-        base["place"] = extract_place(_COORD_RE.sub(" ", text).replace(" at  ", " ").strip())
-        if base["place"].replace(",", "").strip() == "":
-            base["place"] = ""
         base.update(ok=True, lat=coords[0], lon=coords[1], source="coords",
                     display_name=f"{coords[0]:.5f}, {coords[1]:.5f}")
         base["latency_ms"] = int((time.perf_counter() - started) * 1000)
@@ -177,13 +222,17 @@ async def geocode(text: str) -> dict:
 
     hit = alias_lookup(place) or alias_lookup(text)
     if hit:
+        hit = dict(hit)
+        # Keep the citizen's fuller wording ("Outer Ring Road, Bellandur flyover") when it names the alias.
+        if place and len(place) > len(hit["place"]) and alias_lookup(place):
+            hit["place"] = place
         base.update(hit, ok=True, source="alias")
         base["latency_ms"] = int((time.perf_counter() - started) * 1000)
         return base
 
     try:
         async with httpx.AsyncClient(timeout=config.GEOCODE_TIMEOUT / 2) as client:
-            for q in _candidates(place):
+            for q in _candidates(phrases):
                 if time.perf_counter() - started > config.GEOCODE_TIMEOUT:
                     break
                 cached = store.geocache_get(q)

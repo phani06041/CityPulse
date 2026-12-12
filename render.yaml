@@ -40,6 +40,8 @@ services:
         sync: false
       - key: CITYPULSE_REPORTER_SALT
         sync: false
+      - key: CITYPULSE_ADMIN_TOKEN
+        sync: false
       - key: TURSO_DATABASE_URL
         sync: false
       - key: TURSO_AUTH_TOKEN

@@ -37,6 +37,16 @@ pip install -r requirements-dev.txt && python -m pytest -q tests
 
 Web routes: `/` map + counts, `/incident/CP-1001`, `/api/health`, `/api/stats`, `/api/incidents`, `/api/incident/CP-1001`.
 
+## Removing a stray incident
+
+Set `CITYPULSE_ADMIN_TOKEN` on Render to a long random string, then:
+
+```bash
+curl -X POST https://citypulse-hk4q.onrender.com/api/admin/incident/CP-1003 \
+  -H "X-Admin-Token: $CITYPULSE_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"action":"delete"}'      # or demo | undemo | fixed | open
+```
+
 ## Database (Turso, free)
 
 Render's free tier wipes the disk on every deploy and restart, so reports are kept in a free

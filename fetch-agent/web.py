@@ -5,6 +5,7 @@ Routes: /  ·  /incident/CP-1001  ·  /api/health  ·  /api/stats  ·  /api/inci
 
 from __future__ import annotations
 
+import hmac
 import html
 import json
 from contextlib import asynccontextmanager
@@ -188,6 +189,30 @@ async def web_report(body: WebReport, request: Request):
     inc_id = res.get("incident_id")
     return {"text": res.get("text", ""), "model": res.get("model"), "latency_ms": res.get("latency_ms"),
             "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False)}
+
+
+class AdminAction(BaseModel):
+    action: str  # delete | demo | undemo | fixed | open
+
+
+@app.post("/api/admin/incident/{code}")
+def admin_incident(code: str, body: AdminAction, request: Request):
+    """Moderation: curl -X POST $URL/api/admin/incident/CP-1003 -H "X-Admin-Token: $TOKEN"
+    -H 'content-type: application/json' -d '{"action":"delete"}'"""
+    token = request.headers.get("x-admin-token", "")
+    if not config.ADMIN_TOKEN or not hmac.compare_digest(token, config.ADMIN_TOKEN):
+        raise HTTPException(403, "Admin token missing or wrong")
+    inc = _load(code)
+    act = body.action.lower().strip()
+    if act == "delete":
+        store.delete_incident(inc["id"])
+    elif act in ("demo", "undemo"):
+        store.update_incident(inc["id"], {"is_demo": 1 if act == "demo" else 0})
+    elif act in ("fixed", "open"):
+        store.update_incident(inc["id"], {"status": act})
+    else:
+        raise HTTPException(400, "action must be delete, demo, undemo, fixed or open")
+    return {"ok": True, "code": store.code(inc["id"]), "action": act}
 
 
 @app.get("/api/reverse")

@@ -232,7 +232,7 @@ async def _report(text: str, image_url: str | None, sender: str, started: float,
                        recurring_count=inc.get("recurring_count", 0), now=now)
     inc["priority_score"], inc["priority_level"] = p["score"], p["level"]
     inc["department"] = priority.route(inc["category"], inc.get("corporation") or "")
-    first_note = next((t for t in texts if t), text)
+    first_note = clean_text(next((t for t in texts if t), text))
     inc["complaint"] = _complaint(inc, now, first_note)
     store.update_incident(inc["id"], {
         k: inc[k] for k in ("report_count", "severity", "last_seen", "ward_name", "ward_no", "corporation",
@@ -285,3 +285,21 @@ def init() -> None:
     with store.connect():
         pass
     wards.load(config.WARDS_PATH)
+    _clean_old_mentions()
+
+
+def _clean_old_mentions() -> None:
+    """One-off repair for reports stored before @handles were stripped (e.g. CP-1001). Idempotent."""
+    with store.connect() as con:
+        reps = con.execute("SELECT id, text FROM reports WHERE text LIKE '@%' OR text LIKE ' @%'").fetchall()
+        for r in reps:
+            con.execute("UPDATE reports SET text=? WHERE id=?", (clean_text(r["text"]), r["id"]))
+        incs = con.execute("SELECT id FROM incidents WHERE complaint LIKE '%@%'").fetchall()
+    for row in incs:
+        inc = store.get_incident(row["id"])
+        texts = [t["text"] or "" for t in store.get_reports(inc["id"])]
+        if not inc.get("short_description"):
+            inc["short_description"] = ""
+        store.update_incident(inc["id"], {"complaint": _complaint(inc, time.time(), next((t for t in texts if t), ""))})
+    if reps or incs:
+        LOG.info("cleaned @mentions in %d reports, %d complaints", len(reps), len(incs))
