@@ -222,12 +222,15 @@ async def _report(text: str, image_url: str | None, sender: str, started: float,
         }
         inc["id"] = store.create_incident(inc)
 
+    # Real links are kept as they are; web uploads (data: URLs) are saved in the DB and served at /photo/<key>.
+    stored_url = image_url if image_url and image_url.startswith(("http://", "https://")) else None
+    if image_url and image_url.startswith("data:"):
+        key = store.save_photo(image_url)
+        stored_url = f"{config.PUBLIC_BASE_URL}/photo/{key}" if key else None
+    if already and stored_url:
+        # Same person again with a photo: don't count a new report, but keep the photo on their earlier one.
+        store.attach_photo(inc["id"], rhash, stored_url)
     if not already:
-        # Real links are kept as they are; web uploads (data: URLs) are saved in the DB and served at /photo/<key>.
-        stored_url = image_url if image_url and image_url.startswith(("http://", "https://")) else None
-        if image_url and image_url.startswith("data:"):
-            key = store.save_photo(image_url)
-            stored_url = f"{config.PUBLIC_BASE_URL}/photo/{key}" if key else None
         store.add_report(inc["id"], ts=now, text=text, image_url=stored_url, severity=cls["severity"],
                          reporter_hash=rhash, classifier=cls.get("model") or "keywords")
 

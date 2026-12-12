@@ -285,6 +285,15 @@ def reporter_already_reported(incident_id: int, reporter_hash: str) -> bool:
                            (incident_id, reporter_hash)).fetchone() is not None
 
 
+def attach_photo(incident_id: int, reporter_hash: str, image_url: str) -> None:
+    """Put a photo on this reporter's latest report for the incident if it has none yet."""
+    with connect() as con:
+        con.execute(
+            """UPDATE reports SET image_url=? WHERE id=(SELECT id FROM reports WHERE incident_id=? AND reporter_hash=?
+               AND (image_url IS NULL OR image_url='') ORDER BY ts DESC LIMIT 1)""",
+            (image_url, incident_id, reporter_hash))
+
+
 def get_incident(incident_id: int) -> dict | None:
     with connect() as con:
         row = con.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()

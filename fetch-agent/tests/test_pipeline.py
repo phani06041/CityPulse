@@ -302,6 +302,13 @@ def test_web_report_form(monkeypatch):
         assert ph.status_code == 200 and ph.headers["content-type"] == "image/jpeg" and ph.content.startswith(b"\xff\xd8")
         assert "/photo/" + key in c.get("/incident/CP-1001").text
         assert c.get("/photo/" + "0" * 24).status_code == 404
+        # Same browser reports the same spot again with a photo: no extra report, but the photo is kept.
+        jpg2 = base64.b64encode(b"\xff\xd8\xff\xe0second").decode()
+        before = len(store.get_reports(1001))
+        c.post("/api/report", json={"text": "pothole", "where": "Marathahalli bridge", "client_id": "browser1",
+                                     "image": "data:image/jpeg;base64," + jpg2})
+        reps = store.get_reports(1001)
+        assert len(reps) == before and any((r["image_url"] or "").endswith(store.save_photo("data:image/jpeg;base64," + jpg2)) for r in reps)
         # Validation.
         assert c.post("/api/report", json={"text": "pothole", "where": ""}).status_code == 400
         assert c.post("/api/report", json={"text": "", "where": "Indiranagar"}).status_code == 400
