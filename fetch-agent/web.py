@@ -164,10 +164,11 @@ header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px
 .xm-ticker span{padding:0 22px}
 .xm-ticker span+span:before{content:"✦";color:#facc1580;margin-right:44px;margin-left:-22px}
 @keyframes xm-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-/* background names: two faint, slow lines of letter-spaced small caps */
+/* background names: five faint, slow lines of letter-spaced small caps */
 .xm-wall{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
 .xm-row{position:absolute;left:0;white-space:nowrap;font:500 15px/1 Georgia,"Times New Roman",serif;font-variant:small-caps;
-  letter-spacing:.5em;color:#7f1d1d;opacity:.16}
+  letter-spacing:.5em;color:#7f1d1d;opacity:.26}
+.xm-row.g{color:#166534}
 .xm-row div{display:inline-block;animation:xm-scroll 360s linear infinite}
 .xm-row.rev div{animation-direction:reverse}
 .xm-row i{font-style:normal;padding:0 1.6em;opacity:.6}
@@ -179,6 +180,14 @@ header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px
 .xm-hero .n:after{transform:scaleX(-1)}
 .xm-hero .n b{font-weight:400;color:#7f1d1d}
 .xm-hero .n em{font-style:normal;color:#ca8a04;font-size:.7em}
+.xm-rib{position:relative;display:inline-block;margin:6px 0 14px;padding:9px 38px 10px;color:#fff;
+  background:linear-gradient(180deg,#dc2626,#991b1b);box-shadow:inset 0 2px 0 #facc15,inset 0 -2px 0 #facc15,0 8px 20px #7f1d1d40;
+  font:400 clamp(22px,2.6vw,30px)/1.1 Georgia,"Times New Roman",serif;letter-spacing:.06em}
+.xm-hero .xm-rib small{display:block;margin:0 0 2px;font:600 10px/1 system-ui,sans-serif;letter-spacing:.4em;text-transform:uppercase;color:#fde68a}
+.xm-rib:before,.xm-rib:after{content:"";position:absolute;top:10px;width:34px;height:100%;background:#7f1d1d;z-index:-1;
+  clip-path:polygon(0 0,100% 0,100% 100%,0 100%,28% 50%)}
+.xm-rib:before{left:-24px} .xm-rib:after{right:-24px;transform:scaleX(-1)}
+.xm-holly{display:block;margin:0 auto -6px;position:relative;z-index:2}
 .xm-hero small{display:block;margin-top:6px;font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:#166534}
 main,footer{position:relative;z-index:1}
 .t0{background:linear-gradient(135deg,#b91c1c,#7f1d1d)} .t1{background:linear-gradient(135deg,#15803d,#166534)}
@@ -199,20 +208,28 @@ main,footer{position:relative;z-index:1}
 _NAMES = ["Phanindra", "Tomi", "Alex", "nerdconf", "Merry Shipmas", "Fetch.ai", "ASI:One", "Namma Bengaluru"]
 
 
-def _wall_row(top: str, names: list[str], rev: bool) -> str:
+def _wall_row(top: str, names: list[str], rev: bool, extra: str = "") -> str:
     seq = "".join(f"<span>{n}</span><i>✦</i>" for n in names)
-    return f'<div class="xm-row{" rev" if rev else ""}" style="top:{top}"><div>' + seq * 8 + "</div></div>"
+    return f'<div class="xm-row{" rev" if rev else ""} {extra}" style="top:{top}"><div>' + seq * 8 + "</div></div>"
 
 
 THEME_WALL = ('<div class="xm-wall" aria-hidden="true">'
-              + _wall_row("34%", _NAMES, False) + _wall_row("78%", _NAMES[3:] + _NAMES[:3], True) + "</div>")
+              + "".join(_wall_row(top, _NAMES[k:] + _NAMES[:k], k % 2 == 1, "g" if k % 2 else "")
+                      for k, top in enumerate(("18%", "36%", "54%", "72%", "90%")))
+              + "</div>")
 
 THEME_TOP = """<div class="xm-ticker" aria-label="Credits"><div>""" + "".join(
     f"<span>{t}</span>" for t in (
         "Merry Shipmas 2026", "Built by Phanindra", "A nerdconf hackathon", "With thanks to Tomi &amp; Alex",
         "CityPulse: Bengaluru civic issues, merged and ranked", "Powered by Fetch.ai uAgents and ASI:One",
         "Happy holidays, Namma Bengaluru")) * 4 + "</div></div>" + THEME_WALL + (
-    '<div class="xm-hero"><div class="n"><b>Phanindra</b><em>✦</em><b>Tomi</b><em>✦</em><b>Alex</b></div>'
+    '<div class="xm-hero">'
+    '<svg class="xm-holly" width="64" height="26" viewBox="0 0 64 26" aria-hidden="true">'
+    '<path d="M32 15C24 4 12 2 2 6c5 2 6 6 4 9 6-2 10 1 11 5 3-4 9-5 15-5z" fill="#15803d"/>'
+    '<path d="M32 15c8-11 20-13 30-9-5 2-6 6-4 9-6-2-10 1-11 5-3-4-9-5-15-5z" fill="#166534"/>'
+    '<circle cx="28" cy="16" r="4" fill="#dc2626"/><circle cx="36" cy="16" r="4" fill="#b91c1c"/><circle cx="32" cy="10" r="4" fill="#ef4444"/></svg>'
+    '<div class="xm-rib"><small>Built by</small>Phanindra</div><br>'
+    '<div class="n"><b>with Tomi</b><em>✦</em><b>Alex</b></div>'
     "<small>nerdconf · Merry Shipmas 2026</small></div>")
 
 THEME_FOOT = """<div class="xm-credits">Merry Shipmas 2026 · <b>Built by Phanindra</b> · with thanks to Tomi &amp; Alex
@@ -221,20 +238,32 @@ THEME_FOOT = """<div class="xm-credits">Merry Shipmas 2026 · <b>Built by Phanin
 SNOW_JS = r"""
 (function(){
 const c=document.getElementById('xm-snow'), btn=document.getElementById('xm-toggle'); if(!c) return;
-const x=c.getContext('2d'); let on, flakes=[], raf=0, W=0, H=0, dpr=Math.min(2,devicePixelRatio||1);
+const x=c.getContext('2d'); let on, flakes=[], raf=0, W=0, H=0, wind=0, t=0; const dpr=Math.min(2,devicePixelRatio||1);
 try{ on=localStorage.getItem('xm_snow'); }catch(e){}
 on = on ? on==='1' : !matchMedia('(prefers-reduced-motion: reduce)').matches;
+// pre-drawn sprites: soft round flakes and six-armed crystals, white with a cool shadow so they read on a light page
+const sprite=(kind,R)=>{ const s=document.createElement('canvas'), P=R*2+8; s.width=s.height=P*dpr; const g=s.getContext('2d');
+  g.scale(dpr,dpr); g.translate(P/2,P/2); g.shadowColor='rgba(70,100,150,.45)'; g.shadowBlur=3;
+  if(kind===0){ const r=g.createRadialGradient(0,0,0,0,0,R); r.addColorStop(0,'#fff'); r.addColorStop(.6,'rgba(255,255,255,.95)'); r.addColorStop(1,'rgba(225,235,250,.0)');
+    g.fillStyle=r; g.beginPath(); g.arc(0,0,R,0,6.283); g.fill(); }
+  else{ g.strokeStyle='#fff'; g.lineCap='round'; g.lineWidth=Math.max(1.2,R/6);
+    for(let k=0;k<6;k++){ g.save(); g.rotate(k*Math.PI/3); g.beginPath(); g.moveTo(0,0); g.lineTo(0,-R);
+      g.moveTo(0,-R*.55); g.lineTo(-R*.28,-R*.8); g.moveTo(0,-R*.55); g.lineTo(R*.28,-R*.8); g.stroke(); g.restore(); } }
+  return {img:s,P}; };
+const SPR=[sprite(0,3),sprite(0,4.5),sprite(0,6),sprite(1,7),sprite(1,10),sprite(1,13)];
 const size=()=>{ W=innerWidth; H=innerHeight; c.width=W*dpr; c.height=H*dpr; c.style.width=W+'px'; c.style.height=H+'px'; x.setTransform(dpr,0,0,dpr,0,0); };
-const make=()=>{ const n=Math.min(70,Math.round(W*H/22000)); flakes=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,
-  r:2.2+Math.random()*3.6,v:.3+Math.random()*.6,d:Math.random()*6.28,a:.6+Math.random()*.4})); };
-const tick=()=>{ x.clearRect(0,0,W,H);
-  for(const f of flakes){ f.y+=f.v; f.d+=.008; f.x+=Math.sin(f.d)*.35; if(f.y>H+6){f.y=-6; f.x=Math.random()*W;}
-    const g=x.createRadialGradient(f.x,f.y,0,f.x,f.y,f.r*1.6);
-    g.addColorStop(0,`rgba(255,255,255,${f.a})`); g.addColorStop(.35,`rgba(147,178,219,${f.a})`); g.addColorStop(1,"rgba(147,178,219,0)");
-    x.fillStyle=g; x.beginPath(); x.arc(f.x,f.y,f.r*1.6,0,6.28); x.fill(); }
-  raf=requestAnimationFrame(tick); };
+const one=y=>{ const z=Math.random(), crystal=Math.random()<.28, i=crystal?3+(z*3|0):(z*3|0);
+  return {x:Math.random()*W,y:y??Math.random()*H,s:SPR[i],z,v:.35+z*.9,sw:Math.random()*6.28,ss:.004+Math.random()*.01,
+          rot:Math.random()*6.28,vr:(Math.random()-.5)*.012,a:.55+z*.45}; };
+const make=()=>{ const n=Math.min(85,Math.round(W*H/18000)); flakes=Array.from({length:n},()=>one()); };
+const tick=()=>{ t+=.003; wind=Math.sin(t)*.35; x.clearRect(0,0,W,H);
+  for(const f of flakes){ f.sw+=f.ss; f.y+=f.v; f.x+=Math.sin(f.sw)*.45+wind*(.4+f.z); f.rot+=f.vr;
+    if(f.y>H+20){ Object.assign(f,one(-20)); } if(f.x>W+20) f.x=-20; else if(f.x<-20) f.x=W+20;
+    x.globalAlpha=f.a; x.save(); x.translate(f.x,f.y); x.rotate(f.rot); x.drawImage(f.s.img,-f.s.P/2,-f.s.P/2,f.s.P,f.s.P); x.restore(); }
+  x.globalAlpha=1; raf=requestAnimationFrame(tick); };
 const set=v=>{ on=v; try{localStorage.setItem('xm_snow',v?'1':'0');}catch(e){}
   btn.textContent=v?'❄️ Snow on':'❄️ Snow off'; btn.setAttribute('aria-pressed',v); cancelAnimationFrame(raf); x.clearRect(0,0,W,H); if(v){ make(); tick(); } };
+document.addEventListener('visibilitychange',()=>{ cancelAnimationFrame(raf); if(on&&!document.hidden) tick(); });
 addEventListener('resize',()=>{ size(); if(on) make(); });
 btn.onclick=()=>set(!on); size(); set(on);
 })();
