@@ -145,12 +145,12 @@ Map data © OpenStreetMap contributors. Items marked <span class="pill demo">dem
 
 # ---- Merry Shipmas theme (December) ------------------------------------------------
 # Additive layer on top of the base page: festive colours, a scrolling credits ticker,
-# two faint lines of names behind the page, a credits line and a credits footer. Remove this block to go back to the plain page.
+# two faint lines of names behind the page, snowfall with an on/off button, and credits. Remove this block to go back to the plain page.
 THEME_CSS = """
 body{background:
-  radial-gradient(circle at 1px 1px,#facc1514 1px,transparent 1.5px) 0 0/28px 28px,
-  radial-gradient(1200px 700px at 50% -10%,#14532d 0,transparent 70%),
-  linear-gradient(180deg,#0a2a1f,#071b15 60%,#0d1512);background-attachment:fixed}
+  radial-gradient(circle at 1px 1px,#b91c1c12 1px,transparent 1.5px) 0 0/28px 28px,
+  radial-gradient(900px 420px at 0% 0%,#fee2e2aa 0,transparent 60%),radial-gradient(900px 420px at 100% 0%,#dcfce7aa 0,transparent 60%),
+  #fffdf8;background-attachment:fixed}
 header{background:linear-gradient(100deg,#7f1d1d,#b91c1c 35%,#15803d 75%,#166534);box-shadow:0 6px 24px #0006;position:relative;z-index:2}
 header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px;pointer-events:none;
   background:radial-gradient(circle,#facc15 3px,transparent 4px) 0 0/36px 10px,radial-gradient(circle,#ef4444 3px,transparent 4px) 12px 0/36px 10px,
@@ -167,32 +167,32 @@ header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px
 /* background names: two faint, slow lines of letter-spaced small caps */
 .xm-wall{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
 .xm-row{position:absolute;left:0;white-space:nowrap;font:500 15px/1 Georgia,"Times New Roman",serif;font-variant:small-caps;
-  letter-spacing:.5em;color:#fde68a;opacity:.18}
+  letter-spacing:.5em;color:#7f1d1d;opacity:.16}
 .xm-row div{display:inline-block;animation:xm-scroll 360s linear infinite}
 .xm-row.rev div{animation-direction:reverse}
 .xm-row i{font-style:normal;padding:0 1.6em;opacity:.6}
 /* credits under the ticker: still, centred, gold hairlines */
-.xm-hero{position:relative;z-index:1;text-align:center;padding:22px 16px 6px;color:#fde68a}
+.xm-hero{position:relative;z-index:1;text-align:center;padding:22px 16px 6px;color:#991b1b}
 .xm-hero .n{display:inline-flex;align-items:center;gap:18px;font:400 clamp(18px,2.2vw,26px)/1.2 Georgia,"Times New Roman",serif;
   font-variant:small-caps;letter-spacing:.18em}
-.xm-hero .n:before,.xm-hero .n:after{content:"";width:clamp(30px,8vw,110px);height:1px;background:linear-gradient(90deg,transparent,#facc15aa)}
+.xm-hero .n:before,.xm-hero .n:after{content:"";width:clamp(30px,8vw,110px);height:1px;background:linear-gradient(90deg,transparent,#ca8a04)}
 .xm-hero .n:after{transform:scaleX(-1)}
-.xm-hero .n b{font-weight:400;color:#fff7d6}
-.xm-hero .n em{font-style:normal;color:#f87171;font-size:.7em}
-.xm-hero small{display:block;margin-top:6px;font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:#d1fae599}
+.xm-hero .n b{font-weight:400;color:#7f1d1d}
+.xm-hero .n em{font-style:normal;color:#ca8a04;font-size:.7em}
+.xm-hero small{display:block;margin-top:6px;font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:#166534}
 main,footer{position:relative;z-index:1}
-footer{color:#d1fae5aa} footer a{color:#fde68a}
 .t0{background:linear-gradient(135deg,#b91c1c,#7f1d1d)} .t1{background:linear-gradient(135deg,#15803d,#166534)}
 .t2{background:linear-gradient(135deg,#ca8a04,#a16207)} .t3{background:linear-gradient(135deg,#dc2626,#9f1239)}
 .t4{background:linear-gradient(135deg,#0f766e,#115e59)}
-.tile,.card,.list{box-shadow:0 10px 30px #0006}
+.tile,.card,.list{box-shadow:0 8px 24px #7f1d1d1f}
 .card{border-image:linear-gradient(90deg,#b91c1c,#facc15,#15803d,#facc15,#b91c1c) 1 0 0 0}
-#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 10px 30px #0007}
+#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 8px 28px #7f1d1d2e}
 #rs{background:linear-gradient(135deg,#b91c1c,#15803d)!important}
-.pager .mut{color:#d1fae5aa} .pager button{background:#fff}
 .pager button.on{background:linear-gradient(135deg,#b91c1c,#15803d)}
-.xm-credits{margin:6px auto 0;display:inline-block;font:400 14px/1.6 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#fde68a}
-.xm-credits b{font-weight:400;color:#fff}
+.xm-credits{margin:6px auto 0;display:inline-block;font:400 14px/1.6 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#7f1d1d}
+.xm-credits b{font-weight:400;color:#14532d}
+#xm-snow{position:fixed;inset:0;pointer-events:none;z-index:900}
+#xm-toggle{position:fixed;right:14px;bottom:14px;z-index:901;border-radius:99px;background:#fff;border:1px solid #fecaca;color:#7f1d1d;box-shadow:0 4px 14px #7f1d1d22;font-size:13px}
 @media (prefers-reduced-motion:reduce){.xm-ticker div,.xm-row div,header:after{animation:none}}
 """
 
@@ -218,11 +218,35 @@ THEME_TOP = """<div class="xm-ticker" aria-label="Credits"><div>""" + "".join(
 THEME_FOOT = """<div class="xm-credits">Merry Shipmas 2026 · <b>Built by Phanindra</b> · with thanks to Tomi &amp; Alex
 · a nerdconf hackathon</div>"""
 
+SNOW_JS = r"""
+(function(){
+const c=document.getElementById('xm-snow'), btn=document.getElementById('xm-toggle'); if(!c) return;
+const x=c.getContext('2d'); let on, flakes=[], raf=0, W=0, H=0, dpr=Math.min(2,devicePixelRatio||1);
+try{ on=localStorage.getItem('xm_snow'); }catch(e){}
+on = on ? on==='1' : !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const size=()=>{ W=innerWidth; H=innerHeight; c.width=W*dpr; c.height=H*dpr; c.style.width=W+'px'; c.style.height=H+'px'; x.setTransform(dpr,0,0,dpr,0,0); };
+const make=()=>{ const n=Math.min(70,Math.round(W*H/22000)); flakes=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,
+  r:2.2+Math.random()*3.6,v:.3+Math.random()*.6,d:Math.random()*6.28,a:.6+Math.random()*.4})); };
+const tick=()=>{ x.clearRect(0,0,W,H);
+  for(const f of flakes){ f.y+=f.v; f.d+=.008; f.x+=Math.sin(f.d)*.35; if(f.y>H+6){f.y=-6; f.x=Math.random()*W;}
+    const g=x.createRadialGradient(f.x,f.y,0,f.x,f.y,f.r*1.6);
+    g.addColorStop(0,`rgba(255,255,255,${f.a})`); g.addColorStop(.35,`rgba(147,178,219,${f.a})`); g.addColorStop(1,"rgba(147,178,219,0)");
+    x.fillStyle=g; x.beginPath(); x.arc(f.x,f.y,f.r*1.6,0,6.28); x.fill(); }
+  raf=requestAnimationFrame(tick); };
+const set=v=>{ on=v; try{localStorage.setItem('xm_snow',v?'1':'0');}catch(e){}
+  btn.textContent=v?'❄️ Snow on':'❄️ Snow off'; btn.setAttribute('aria-pressed',v); cancelAnimationFrame(raf); x.clearRect(0,0,W,H); if(v){ make(); tick(); } };
+addEventListener('resize',()=>{ size(); if(on) make(); });
+btn.onclick=()=>set(!on); size(); set(on);
+})();
+"""
+
 HEAD = HEAD.replace("</style>", THEME_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
 HEAD = HEAD.replace("Not an official GBA service.</p>",
                     'Not an official GBA service.</p><span class="xm-badge">🎄 Merry Shipmas edition</span>', 1)
 HEAD = HEAD + THEME_TOP.replace("{", "{{").replace("}", "}}")
-FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1)
+FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1).replace(
+    "</footer>", '</footer><canvas id="xm-snow" aria-hidden="true"></canvas>'
+    '<button id="xm-toggle" type="button" title="Turn snow on or off">❄️ Snow</button><script>' + SNOW_JS + "</script>", 1)
 # ---- end Merry Shipmas theme ---------------------------------------------------------
 
 TILES_JS = """
