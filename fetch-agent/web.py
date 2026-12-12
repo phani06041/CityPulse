@@ -138,78 +138,95 @@ Map data © OpenStreetMap contributors. Items marked <span class="pill demo">dem
 
 # ---- Merry Shipmas theme (December) ------------------------------------------------
 # Additive layer on top of the base page: festive colours, a scrolling credits ticker,
-# faint watermarks, snowfall (with an off switch) and a credits footer. Remove this block
-# and the three .replace() lines below it to go back to the plain page.
+# a drifting wall of names behind the page and a credits footer. Remove this block to go back to the plain page.
 THEME_CSS = """
-body{background:
-  radial-gradient(900px 420px at 0% 0%,#fee2e2 0,transparent 60%),
-  radial-gradient(900px 420px at 100% 0%,#dcfce7 0,transparent 60%),
-  radial-gradient(800px 500px at 50% 100%,#fef3c7 0,transparent 60%),#fffaf3}
-header{background:linear-gradient(100deg,#7f1d1d,#b91c1c 35%,#15803d 75%,#166534);box-shadow:0 6px 24px #7f1d1d44;position:relative}
+body{background:radial-gradient(1100px 600px at 15% 0%,#14532d 0,transparent 60%),radial-gradient(900px 600px at 100% 100%,#7f1d1d 0,transparent 60%),
+  linear-gradient(180deg,#062019,#0a1f17 55%,#160b0e);background-attachment:fixed;color:var(--fg)}
+header{background:linear-gradient(100deg,#7f1d1d,#b91c1c 35%,#15803d 75%,#166534);box-shadow:0 6px 24px #0006;position:relative;z-index:2}
 header:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:10px;pointer-events:none;
   background:radial-gradient(circle,#facc15 3px,transparent 4px) 0 0/36px 10px,radial-gradient(circle,#ef4444 3px,transparent 4px) 12px 0/36px 10px,
   radial-gradient(circle,#22c55e 3px,transparent 4px) 24px 0/36px 10px;animation:xm-twinkle 1.6s steps(2) infinite}
 @keyframes xm-twinkle{50%{filter:brightness(1.6) saturate(1.4);opacity:.75}}
 .xm-badge{background:#fff3;border:1px solid #fff6;border-radius:99px;padding:3px 10px;font-size:13px;font-weight:700;white-space:nowrap}
-.xm-ticker{background:#14532d;color:#fde68a;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:600;border-bottom:2px solid #facc15;margin-top:7px}
+.xm-ticker{position:relative;z-index:2;background:#052e16;color:#fde68a;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:600;border-bottom:2px solid #facc15;margin-top:7px}
 .xm-ticker div{display:inline-block;padding:7px 0;animation:xm-scroll 45s linear infinite}
 .xm-ticker:hover div{animation-play-state:paused}
 .xm-ticker span{padding:0 28px}
 @keyframes xm-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-.xm-wm{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
-.xm-wm b{position:absolute;font:900 clamp(60px,11vw,170px)/1 system-ui,sans-serif;color:#b91c1c;opacity:.045;white-space:nowrap;transform:rotate(-14deg)}
+/* name wall: big outlined names drifting left and right behind the page */
+.xm-wall{position:fixed;inset:-10% -10%;pointer-events:none;z-index:0;display:flex;flex-direction:column;justify-content:space-around;
+  transform:rotate(-7deg);overflow:hidden}
+.xm-row{white-space:nowrap;font:900 clamp(46px,7.5vw,118px)/1 system-ui,-apple-system,"Segoe UI",sans-serif;text-transform:uppercase;letter-spacing:.04em}
+.xm-row div{display:inline-block;will-change:transform;animation:xm-scroll var(--d,70s) linear infinite}
+.xm-row.rev div{animation-direction:reverse}
+.xm-row i{font-style:normal;padding:0 .35em;color:#facc15;opacity:.35;-webkit-text-stroke:0}
+.xm-o{color:transparent;-webkit-text-stroke:1.5px #facc1575}
+.xm-r{color:transparent;-webkit-text-stroke:1.5px #f8717170}
+.xm-s{color:#ffffff1c}
+.xm-g{background:linear-gradient(90deg,#facc15,#fde68a,#f59e0b,#facc15);-webkit-background-clip:text;background-clip:text;color:transparent;opacity:.4}
+.xm-serif{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-weight:700;text-transform:none;letter-spacing:0}
 main,footer{position:relative;z-index:1}
+footer{color:#d1fae5cc} footer a{color:#fde68a}
 .t0{background:linear-gradient(135deg,#b91c1c,#7f1d1d)} .t1{background:linear-gradient(135deg,#15803d,#166534)}
 .t2{background:linear-gradient(135deg,#ca8a04,#a16207)} .t3{background:linear-gradient(135deg,#dc2626,#9f1239)}
 .t4{background:linear-gradient(135deg,#0f766e,#115e59)}
-#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 8px 28px #7f1d1d33}
+.tile,.card,.list{box-shadow:0 10px 30px #0007}
 .card{border-image:linear-gradient(90deg,#b91c1c,#facc15,#15803d,#facc15,#b91c1c) 1 0 0 0}
+#map{border:6px solid #dc2626;border-image:repeating-linear-gradient(45deg,#dc2626 0 12px,#fff 12px 24px) 6;box-shadow:0 10px 30px #0008}
 #rs{background:linear-gradient(135deg,#b91c1c,#15803d)!important}
+.pager .mut{color:#d1fae5cc} .pager button{background:#fff}
 .pager button.on{background:linear-gradient(135deg,#b91c1c,#15803d)}
+.xm-hero{position:relative;z-index:1;overflow:hidden;white-space:nowrap;padding:14px 0 4px;
+  font:italic 700 clamp(26px,3.4vw,44px)/1.1 Georgia,"Times New Roman",serif;color:#fde68a;text-shadow:0 2px 18px #facc1555}
+.xm-hero div{display:inline-block;animation:xm-scroll 40s linear infinite}
+.xm-hero i{font-style:normal;color:#f87171;padding:0 .5em}
 .xm-credits{margin:6px auto 0;display:inline-flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;
-  background:#fff;border:1px solid #fde68a;border-radius:99px;padding:8px 16px;box-shadow:0 4px 14px #7f1d1d1a;color:#1d1537;font-weight:600}
-#xm-snow{position:fixed;inset:0;pointer-events:none;z-index:900}
-#xm-toggle{position:fixed;right:14px;bottom:14px;z-index:901;border-radius:99px;background:#fff;box-shadow:0 4px 14px #0002}
-@media (prefers-reduced-motion:reduce){.xm-ticker div,header:after{animation:none}}
+  background:#ffffff12;border:1px solid #facc1566;border-radius:99px;padding:8px 18px;color:#fde68a;font-weight:600;backdrop-filter:blur(4px)}
+.xm-credits b{color:#fff}
+@media (prefers-reduced-motion:reduce){.xm-ticker div,.xm-row div,.xm-hero div,header:after{animation:none}}
 """
+
+_NAMES = ["Phanindra", "Tomi", "Alex", "nerdconf", "Merry Shipmas", "Santa", "Rudolph", "Mrs. Claus",
+          "Frosty", "Fetch.ai", "ASI:One", "Namma Bengaluru"]
+_GLYPH = ["✦", "❄", "★", "🎄"]
+
+
+def _wall_row(cls: str, names: list[str], secs: int, rev: bool) -> str:
+    seq = "".join(f"<span>{n}</span><i>{_GLYPH[k % len(_GLYPH)]}</i>" for k, n in enumerate(names))
+    return (f'<div class="xm-row{" rev" if rev else ""}" style="--d:{secs}s"><div class="{cls}">'
+            + seq * 3 + seq * 3 + "</div></div>")
+
+
+def _rot(k: int) -> list[str]:
+    return _NAMES[k:] + _NAMES[:k]
+
+
+THEME_WALL = '<div class="xm-wall" aria-hidden="true">' + "".join((
+    _wall_row("xm-o", _rot(0), 90, False),
+    _wall_row("xm-g xm-serif", ["Phanindra", "Tomi", "Alex", "nerdconf"], 70, True),
+    _wall_row("xm-r", _rot(4), 110, False),
+    _wall_row("xm-s", _rot(8), 80, True),
+    _wall_row("xm-o xm-serif", _rot(2), 100, False),
+    _wall_row("xm-g", ["Merry Shipmas", "Phanindra", "Tomi", "Alex"], 85, True),
+)) + "</div>"
 
 THEME_TOP = """<div class="xm-ticker" aria-label="Credits"><div>""" + "".join(
     f"<span>{t}</span>" for t in (
-        "🎄 Merry Shipmas 2026", "🎅 Built by Phanindra", "✨ A nerdconf hackathon",
+        "🎄 Merry Shipmas 2026", "🎅 Built by Phanindra", "✨ A nerdconf hackathon", "🙌 Shout-out to Tomi & Alex",
         "🏙️ CityPulse: Bengaluru civic issues, merged and ranked", "🤖 Powered by Fetch.ai uAgents + ASI:One",
-        "📣 Report a pothole, garbage or a dark streetlight below", "❄️ Happy holidays, Namma Bengaluru")) * 2 + """</div></div>
-<div class="xm-wm" aria-hidden="true"><b style="left:-4%;top:22%">MERRY SHIPMAS</b><b style="right:-6%;top:62%">NERDCONF ✦ 2026</b></div>"""
+        "📣 Report a pothole, garbage or a dark streetlight below", "🎁 Happy holidays, Namma Bengaluru")) * 2 + "</div></div>" + THEME_WALL + (
+    '<div class="xm-hero" aria-label="Credits: Phanindra, Tomi, Alex, nerdconf"><div>'
+    + "".join(f"<span>{n}</span><i>✦</i>" for n in ("Phanindra", "Tomi", "Alex", "nerdconf", "Merry Shipmas 2026")) * 6
+    + "</div></div>")
 
-THEME_FOOT = """<div class="xm-credits">🎄 Merry Shipmas 2026 <span class="mut">·</span> Built by Phanindra
-<span class="mut">·</span> for the nerdconf hackathon <span class="mut">·</span> Fetch.ai · ASI:One · Gemini</div>"""
-
-SNOW_JS = r"""
-(function(){
-const c=document.getElementById('xm-snow'), btn=document.getElementById('xm-toggle'); if(!c) return;
-const x=c.getContext('2d'); let on, flakes=[], raf=0, W=0, H=0;
-try{ on=localStorage.getItem('xm_snow'); }catch(e){}
-on = on ? on==='1' : !matchMedia('(prefers-reduced-motion: reduce)').matches;
-const size=()=>{ W=c.width=innerWidth; H=c.height=innerHeight; };
-const make=()=>{ const n=Math.min(90,Math.round(W*H/16000)); flakes=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,
-  r:1+Math.random()*2.6,v:.4+Math.random()*1.1,d:Math.random()*6.28})); };
-const tick=()=>{ x.clearRect(0,0,W,H); x.fillStyle='rgba(255,255,255,.9)'; x.shadowColor='rgba(120,140,180,.6)'; x.shadowBlur=3;
-  for(const f of flakes){ f.y+=f.v; f.d+=.01; f.x+=Math.sin(f.d)*.5; if(f.y>H+5){f.y=-5; f.x=Math.random()*W;}
-    x.beginPath(); x.arc(f.x,f.y,f.r,0,6.28); x.fill(); }
-  raf=requestAnimationFrame(tick); };
-const set=v=>{ on=v; try{localStorage.setItem('xm_snow',v?'1':'0');}catch(e){}
-  btn.textContent=v?'❄️ Snow: on':'❄️ Snow: off'; cancelAnimationFrame(raf); x.clearRect(0,0,W,H); if(v){ make(); tick(); } };
-addEventListener('resize',()=>{ size(); if(on) make(); });
-btn.onclick=()=>set(!on); size(); set(on);
-})();
-"""
+THEME_FOOT = """<div class="xm-credits">🎄 Merry Shipmas 2026 · <b>Built by Phanindra</b> · with Tomi &amp; Alex
+· a nerdconf hackathon · Fetch.ai · ASI:One · Gemini</div>"""
 
 HEAD = HEAD.replace("</style>", THEME_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
 HEAD = HEAD.replace("Not an official GBA service.</p>",
                     'Not an official GBA service.</p><span class="xm-badge">🎄 Merry Shipmas edition</span>', 1)
 HEAD = HEAD + THEME_TOP.replace("{", "{{").replace("}", "}}")
-FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1).replace(
-    "</footer>", '</footer><canvas id="xm-snow" aria-hidden="true"></canvas>'
-    '<button id="xm-toggle" type="button">❄️ Snow</button><script>' + SNOW_JS + "</script>", 1)
+FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1)
 # ---- end Merry Shipmas theme ---------------------------------------------------------
 
 MAP_JS = """
