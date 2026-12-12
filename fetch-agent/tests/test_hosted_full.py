@@ -210,3 +210,16 @@ def test_buttons_drive_the_same_commands(hosted):
     assert "marked fixed" in t
     t = run(json.dumps({"action": "status", "area": "Marathahalli bridge"}), None, "carol")
     assert "Open issues within 2 km" in t
+
+
+def test_questions_get_the_intro_not_a_geocode_error(hosted):
+    run = hosted["run_task"]
+    for q in ("Tell me what you were created to do", "@city-pulse-936 what can you do?", "who are you",
+              "How does this work", "Hello!"):
+        t = run(q, None, "dan")
+        assert "Send a photo" in t and "couldn't pin" not in t, q
+        assert hosted["_CARD"]["value"][0] == "custom"
+    t = run("asdf qwerty", None, "dan")
+    assert "Send a photo" in t
+    t = run("Pothole somewhere unknownplace", None, "dan")
+    assert "couldn't pin" in t
