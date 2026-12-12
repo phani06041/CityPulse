@@ -155,6 +155,8 @@ def create_uagent():
         seed=seed or "shipmas-dev-seed-change-me",
         port=int(os.getenv("AGENT_PORT", "8001")),
         mailbox=os.getenv("AGENT_MAILBOX", "true").lower() == "true",
+        # Shows CityPulse on Agentverse/ASI:One geo search for Bengaluru (radius in metres).
+        metadata={"geolocation": {"latitude": 12.9716, "longitude": 77.5946, "radius": 30000}},
     )
     chat_proto = Protocol(spec=chat_protocol_spec)
 
