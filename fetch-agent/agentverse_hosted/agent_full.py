@@ -50,6 +50,46 @@ DEDUPE_WINDOW_DAYS = 30.0
 FIRST_INCIDENT_ID = 1001
 BLR_VIEWBOX = "77.37,13.18,77.85,12.73"
 
+# Covered cities: key, name, words people use, south, west, north, east, map centre, body, where to file.
+# Bengaluru is the default (landmarks + GBA ward map); the others route to their own corporation.
+CITIES = [
+    ("bengaluru", "Bengaluru", ("bengaluru", "bangalore", "blr"), 12.73, 77.37, 13.18, 77.85,
+     "GBA", "the GBA grievance channel"),
+    ("hyderabad", "Hyderabad", ("hyderabad", "secunderabad", "hyd", "cyberabad"), 17.20, 78.20, 17.60, 78.70,
+     "GHMC", "the GHMC grievance channel (My GHMC app)"),
+    ("chennai", "Chennai", ("chennai", "madras"), 12.85, 80.05, 13.25, 80.35,
+     "Greater Chennai Corporation", "the Greater Chennai Corporation helpline (1913)"),
+    ("mumbai", "Mumbai", ("mumbai", "bombay"), 18.88, 72.77, 19.30, 73.05, "BMC", "the BMC (MCGM) complaint portal"),
+    ("delhi", "Delhi", ("delhi", "new delhi", "ncr"), 28.40, 76.83, 28.89, 77.35, "MCD", "the MCD 311 app"),
+    ("pune", "Pune", ("pune", "poona", "pimpri", "chinchwad"), 18.40, 73.70, 18.70, 74.05,
+     "PMC", "the PMC CARE grievance portal"),
+]
+CITY_NAMES = ", ".join(c[1] for c in CITIES)
+CITY_LIST = ", ".join(c[1] for c in CITIES[:-1]) + " and " + CITIES[-1][1]
+
+
+def city_for_point(lat, lon):
+    return next((c for c in CITIES if c[3] <= lat <= c[5] and c[4] <= lon <= c[6]), None)
+
+
+def city_mentioned(text):
+    low = " " + re.sub(r"[^a-z0-9]+", " ", (text or "").lower()) + " "
+    return next((c for c in CITIES if any(f" {w} " in low for w in c[2])), None)
+
+
+def strip_city(phrase, city):
+    out = phrase
+    for w in sorted(city[2], key=len, reverse=True):
+        out = re.sub(rf"(?i)(,\s*|\s+|^)(?:in\s+)?{re.escape(w)}\b", "", out)
+    return out.strip(" ,") or phrase
+
+
+def city_of(inc_or_corp):
+    """City for an incident (or its stored corporation). Bengaluru zones and blanks -> Bengaluru."""
+    corp = inc_or_corp.get("corporation") if isinstance(inc_or_corp, dict) else inc_or_corp
+    corp = (corp or "").strip().lower()
+    return next((c for c in CITIES[1:] if corp and corp == c[7].lower()), CITIES[0])
+
 
 def _secret(name, default=""):
     # GUESS: Agentverse exposes secrets either as globals named like the secret or as env vars.
@@ -180,7 +220,7 @@ _SEV_UP = ("huge", "large", "deep", "dangerous", "accident", "fell", "injur", "s
            "hospital", "children", "days", "weeks", "stink", "blocking", "entire")
 _SEV_DOWN = ("small", "minor", "slight")
 PROMPT = (
-    "You are triaging a citizen photo of a civic problem in Bengaluru. Reply with ONLY a JSON object, no prose: "
+    "You are triaging a citizen photo of a civic problem in an Indian city. Reply with ONLY a JSON object, no prose: "
     '{"category": one of ["pothole","garbage","streetlight","waterlogging","footpath","other"], '
     '"severity": integer 1-5 (5 = immediate safety risk), '
     '"short_description": one factual sentence under 20 words about what is visible, '
@@ -243,7 +283,7 @@ def classify(text, image_url, budget=9.0):
 
 _PREP_RE = re.compile(r"\b(near|at|on|in front of|in|opposite|opp\.?|behind|outside|beside|next to|around|along|off)"
                       r"\s+(?:the\s+)?", re.I)
-_COORD_RE = re.compile(r"(1[23]\.\d{3,})\s*,\s*(77\.\d{3,})")
+_COORD_RE = re.compile(r"(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})")
 _LANDMARK_WORDS = re.compile(r"\b(bridge|flyover|signal|junction|circle|cross|main|stop|bus stop|metro station|metro|"
                              r"underpass|gate|corner|area|layout|stage|phase|block|sector|\d+(?:st|nd|rd|th))\b", re.I)
 _ISSUE_WORDS = re.compile(r"\b(pothole|potholes|hole|holes|crater|garbage|trash|waste|dump|pile|heap|streetlight|"
@@ -347,10 +387,12 @@ def alias_lookup(text):
     return None
 
 
-def _nominatim(query):
+def _nominatim(query, city=None):
+    city = city or CITIES[0]
     r = requests.get("https://nominatim.openstreetmap.org/search", timeout=4,
-                     params={"q": f"{query}, Bengaluru", "format": "jsonv2", "limit": 1, "addressdetails": 1,
-                             "countrycodes": "in", "viewbox": BLR_VIEWBOX, "bounded": 1},
+                     params={"q": f"{query}, {city[1]}", "format": "jsonv2", "limit": 1, "addressdetails": 1,
+                             "countrycodes": "in", "viewbox": f"{city[4]},{city[5]},{city[6]},{city[3]}",
+                             "bounded": 1},
                      headers={"User-Agent": f"CityPulse/0.1 (+{_base_url()})", "Accept-Language": "en"})
     r.raise_for_status()
     rows = r.json()
@@ -369,9 +411,18 @@ def geocode(text, budget=7.0):
     base = {"ok": False, "place": place, "lat": None, "lon": None, "locality": "", "road": ""}
     m = _COORD_RE.search(text or "")
     if m:
-        base.update(ok=True, lat=float(m.group(1)), lon=float(m.group(2)))
+        lat, lon = float(m.group(1)), float(m.group(2))
+        city = city_for_point(lat, lon)
+        base.update(ok=city is not None, lat=lat, lon=lon, city=city[0] if city else "", outside=city is None)
         return base
-    hit = alias_lookup(place) or alias_lookup(text)
+    city = city_mentioned(text) or CITIES[0]
+    base["city"] = city[0]
+    if city is not CITIES[0]:
+        phrases = [strip_city(p_, city) for p_ in phrases]
+        phrases = [p_ for p_ in phrases if p_ and city_mentioned(p_) is None] or phrases
+        place = ", ".join(phrases)[:120]
+        base["place"] = place
+    hit = (alias_lookup(place) or alias_lookup(text)) if city is CITIES[0] else None
     if hit:
         if place and len(place) > len(hit["place"]) and alias_lookup(place):
             hit["place"] = place
@@ -381,14 +432,15 @@ def geocode(text, budget=7.0):
         for i, qry in enumerate(_candidates(phrases)):
             if time.monotonic() - started > budget:
                 break
-            cached = q("SELECT result FROM geocache WHERE q=?", qry.lower())
+            ck = qry.lower() if city is CITIES[0] else f"{qry.lower()}|{city[0]}"
+            cached = q("SELECT result FROM geocache WHERE q=?", ck)
             if cached:
                 found = json.loads(cached[0]["result"]) or None
             else:
                 if i:
                     time.sleep(1.05)  # Nominatim: max 1 request per second
-                found = _nominatim(qry)
-                q("INSERT OR REPLACE INTO geocache(q, result, ts) VALUES (?,?,?)", qry.lower(),
+                found = _nominatim(qry, city)
+                q("INSERT OR REPLACE INTO geocache(q, result, ts) VALUES (?,?,?)", ck,
                   json.dumps(found or {}), time.time())
             if found:
                 base.update(found, ok=True)
@@ -434,7 +486,15 @@ def score(severity, report_count, first_seen, last_seen, texts, recurring_count=
     return total, level, [r for r, _ in parts]
 
 
+GENERIC_DEPARTMENTS = {"pothole": "Roads / Engineering", "footpath": "Roads / Engineering",
+                       "garbage": "Solid Waste Management", "streetlight": "Street Lighting (Electrical)",
+                       "waterlogging": "Storm Water Drains", "other": "Ward Office (general)"}
+
+
 def route(category, corporation=""):
+    city = city_of(corporation)
+    if city is not CITIES[0]:
+        return f"{city[7]} · {GENERIC_DEPARTMENTS.get(category, GENERIC_DEPARTMENTS['other'])}"
     dept = DEPARTMENTS.get(category, DEPARTMENTS["other"])
     if corporation:
         corp = corporation if "corporation" in corporation.lower() else f"{corporation} City Corporation"
@@ -541,14 +601,14 @@ def _map_image(inc):
 def _buttons(inc):
     url = f"{_base_url()}/incident/{code(inc['id'])}"
     c = code(inc["id"])
-    share = (f"{CATEGORY_LABEL[inc['category']][1]} at {inc.get('place') or 'Bengaluru'}: "
+    share = (f"{CATEGORY_LABEL[inc['category']][1]} at {inc.get('place') or city_of(inc)[1]}: "
              f"{inc['report_count']} report{'s' if inc['report_count'] > 1 else ''} on CityPulse. "
              f"Seen it too? Add yours: {url}")
     links = (f"[🗺️ **Open live map**]({url}) · [📋 **Copy complaint**]({url}#c) · "
              f"[💬 **Share on WhatsApp**](https://wa.me/?text={quote(share)}) · "
              f"[𝕏 **Post**](https://x.com/intent/post?text={quote(share)})")
     replies = (f"**Tap a button below, or reply:** me too {c} (add your report) · filed {c} ticket-no "
-               f"(log your GBA complaint) · fixed {c} (it's repaired) · status near your area")
+               f"(log your {city_of(inc)[7]} complaint) · fixed {c} (it's repaired) · status near your area")
     return links + "\n\n" + replies
 
 
@@ -582,7 +642,7 @@ def card_metadata(card):
 def help_card():
     base = _base_url()
     return ("custom", {"root": {"type": "section", "title": "🏙️ CityPulse · report a civic issue",
-                                "subtitle": "Bengaluru · GBA", "children": [
+                                "subtitle": CITY_NAMES, "children": [
         {"type": "input", "name": "issue", "kind": "text", "label": "What and where?",
          "placeholder": "Pothole near Marathahalli bridge, two-wheelers swerving", "multiline": True},
         {"type": "group", "direction": "row", "gap": 2, "children": [
@@ -605,10 +665,10 @@ def incident_card(inc):
     url = f"{base}/incident/{c}"
     emoji, label = CATEGORY_LABEL[inc["category"]]
     lvl, n = inc.get("priority_level") or "LOW", inc["report_count"]
-    share = (f"{label} at {inc.get('place') or 'Bengaluru'}: {n} report{'s' if n > 1 else ''} on CityPulse. "
+    share = (f"{label} at {inc.get('place') or city_of(inc)[1]}: {n} report{'s' if n > 1 else ''} on CityPulse. "
              f"Seen it too? Add yours: {url}")
     return ("custom", {"root": {"type": "section", "title": f"{emoji} {label} · {c}",
-                                "subtitle": inc.get("place") or inc.get("address") or "Bengaluru", "children": [
+                                "subtitle": inc.get("place") or inc.get("address") or city_of(inc)[1], "children": [
         {"type": "group", "direction": "row", "gap": 1, "children": [
             {"type": "badge", "label": f"{PRIORITY_BADGE.get(lvl, '⬜')} {lvl}"},
             {"type": "badge", "label": f"{n} report{'s' if n > 1 else ''}"},
@@ -618,7 +678,7 @@ def incident_card(inc):
         {"type": "group", "direction": "row", "gap": 2, "children": [
             _btn("🙋 Me too", {"action": "me_too", "code": c}),
             _btn("✅ It's fixed", {"action": "fixed", "code": c})]},
-        {"type": "input", "name": "ticket", "kind": "text", "label": "Filed it with GBA? Ticket number",
+        {"type": "input", "name": "ticket", "kind": "text", "label": f"Filed it with {city_of(inc)[7]}? Ticket number",
          "placeholder": "e.g. 1234567"},
         _btn("📨 I filed it", {"action": "filed", "code": c}),
         {"type": "divider"},
@@ -691,7 +751,8 @@ def _card(inc, merged, already, reasons, now, footer, view=False):
         f"![Map of {code(inc['id'])}]({_map_image(inc)})",
         f"**📝 Ready-to-file complaint**\n> {inc['complaint']}",
         _buttons(inc),
-        "_CityPulse prepares the complaint for you to file with GBA. It is not an official GBA service._",
+        f"_CityPulse prepares the complaint for you to file on {city_of(inc)[8]}. "
+        f"It is not an official {city_of(inc)[7]} service._",
         footer,
     ]
     _set_card(incident_card(inc))
@@ -700,13 +761,14 @@ def _card(inc, merged, already, reasons, now, footer, view=False):
 
 # ============================ modes ============================
 
-HELP = (f"### 🏙️ {AGENT_NAME} · Bengaluru's civic issue agent\n\n"
+HELP = (f"### 🏙️ {AGENT_NAME} · civic issue agent for {CITY_LIST}\n\n"
         "📸 **Send a photo + one line** and in seconds you get the issue type, the exact spot, "
         "how many others reported it, the right department and a ready-to-file complaint.\n\n"
         "**Try:**\n\n"
         "- _Pothole near Marathahalli bridge, two-wheelers swerving_\n"
         "- _Garbage dumped opposite Forum Mall, Koramangala_\n"
-        "- _Streetlight out at 12.9352, 77.6245_\n\n"
+        "- _Streetlight out at 12.9352, 77.6245_\n"
+        "- _Overflowing drain near Charminar, Hyderabad_ (name the city; Bengaluru is the default)\n\n"
         "**Also:** status near Indiranagar (open issues within 2 km) · CP-1001 (one incident) · "
         "me too CP-1001 · filed CP-1001 ticket-no · fixed CP-1001\n\n"
         "👇 **Or use the buttons:** type what and where, then tap the issue type.\n\n")
@@ -722,7 +784,7 @@ _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around
 def status_near(place_text, started):
     geo = geocode(f"near {place_text}")
     if not geo["ok"]:
-        return f"🏙️ **{AGENT_NAME}**\n\nI couldn't find “{place_text}” in Bengaluru. Try a well-known area or landmark."
+        return f"🏙️ **{AGENT_NAME}**\n\nI couldn't find “{place_text}” in {CITY_NAMES}. Try a well-known area or landmark."
     d = 2000 / 111_000 * 1.2
     rows = q("SELECT * FROM incidents WHERE status='open' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
              geo["lat"] - d, geo["lat"] + d, geo["lon"] - d, geo["lon"] + d)
@@ -762,6 +824,9 @@ def report(text, image_url, sender, started):
         # Not a place and not an issue type: probably a question or small talk, so show what I do.
         _set_card(help_card())
         return HELP + f"[🗺️ **Open the live map**]({_base_url()}/) · [📣 **Report on the web**]({_base_url()}/#report)"
+    if geo.get("outside"):
+        return (f"🏙️ **{AGENT_NAME}**\n\nThose coordinates are outside the cities CityPulse covers "
+                f"({CITY_NAMES}). Send a place in one of them.\n\n" + _footer(cls, started))
     if not geo["ok"]:
         return (f"🏙️ **{AGENT_NAME}**\n\nI understood: {emoji} {label}, but I couldn't pin “{geo['place'] or 'that place'}” "
                 "on the map.\n\nReply with a landmark and area, like _near Forum Mall, Koramangala_, "
@@ -800,7 +865,10 @@ def report(text, image_url, sender, started):
         inc["severity"] = max(inc["severity"], cls["severity"])
         inc["last_seen"] = now
     else:
-        ward = ward_lookup(lat, lon) or {"ward_name": geo.get("locality") or "", "ward_no": "", "corporation": ""}
+        city = city_for_point(lat, lon) or next((c for c in CITIES if c[0] == geo.get("city")), CITIES[0])
+        ward = (ward_lookup(lat, lon) if city is CITIES[0] else None) or {
+            "ward_name": geo.get("locality") or "", "ward_no": "",
+            "corporation": "" if city is CITIES[0] else city[7]}
         inc = {"category": cls["category"], "lat": lat, "lon": lon, "place": place, "address": geo.get("road") or "",
                "ward_name": ward["ward_name"], "ward_no": ward["ward_no"], "corporation": ward["corporation"],
                "severity": cls["severity"],
@@ -858,7 +926,7 @@ def action(kind, iid, rest, sender, started):
         q("INSERT INTO events (incident_id, ts, kind, detail, reporter_hash) VALUES (?,?,?,?,?)",
           iid, now, "filed", ticket, rhash)
         n = q("SELECT COUNT(*) AS n FROM events WHERE incident_id=? AND kind='filed'", iid)[0]["n"]
-        msg = (f"📨 Logged: complaint for {c} filed with GBA{f' (ticket **{ticket}**)' if ticket else ''}. "
+        msg = (f"📨 Logged: complaint for {c} filed with {city_of(inc)[7]}{f' (ticket **{ticket}**)' if ticket else ''}. "
                f"{n} filing{'s' if n > 1 else ''} recorded. When it's repaired, tap It's fixed or reply fixed {c}.")
     else:  # fixed
         claims = {r["reporter_hash"] for r in q(

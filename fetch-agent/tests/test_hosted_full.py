@@ -239,3 +239,13 @@ def test_reports_get_the_gba_ward(hosted):
     assert w and w["ward_no"] == "45" and w["corporation"] == "East"
     assert "Ward " in t and "City Corporation" in t
     assert len(hosted["_calls"]["wards"]) == 1  # downloaded once, then cached
+
+
+def test_other_cities_hosted(hosted):
+    """Hyderabad report: own bounding box, GHMC routing, no GBA wording; far-away coordinates refused."""
+    PLACES["charminar, hyderabad"] = (17.3616, 78.4747, "Charminar", "")
+    t = hosted["run_task"]("Garbage dumped near Charminar, Hyderabad", None, "hyd-user")
+    assert "GHMC" in t and "Charminar" in t and "GBA" not in t, t
+    assert "outside the cities" in hosted["run_task"]("Pothole at 40.7128, -74.0060", None, "ny-user")
+    # Bengaluru is unchanged.
+    assert "GBA" in hosted["run_task"]("Pothole near Marathahalli bridge", None, "blr-user")
