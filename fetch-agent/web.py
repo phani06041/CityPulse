@@ -226,7 +226,7 @@ THEME_WALL = ('<div class="xm-wall" aria-hidden="true">'
 THEME_TOP = """<div class="xm-ticker" aria-label="Credits"><div>""" + "".join(
     f"<span>{t}</span>" for t in (
         "Merry Shipmas 2026", "Built by Phanindra", "A nerdconf hackathon", "With thanks to Tomi &amp; Alex",
-        "CityPulse: Bengaluru civic issues, merged and ranked", "Powered by Fetch.ai uAgents and ASI:One",
+        "CityPulse: civic issues in six Indian cities, merged and ranked", "Powered by Fetch.ai uAgents and ASI:One",
         "Happy holidays, Namma Bengaluru")) * 4 + "</div></div>" + THEME_WALL + (
     '<div class="xm-hero">'
     '<svg class="xm-holly" width="64" height="26" viewBox="0 0 64 26" aria-hidden="true">'
@@ -597,7 +597,7 @@ def index(page: int = 1, msg: str = ""):
     note = f'<div class="card" id="result">{msg}</div>' if msg else ""
     bar = ('<div class="framebar" id="framebar">You\'re seeing CityPulse inside another page. '
            '<a href="/" target="_blank" rel="noopener">Open it full size ↗</a> for the live map and reporting.</div>')
-    return HEAD.format(title="CityPulse · Bengaluru civic issues map") + bar + f"""
+    return HEAD.format(title="CityPulse · Civic issues map for Indian cities") + bar + f"""
 <main>{note}{REPORT_FORM}<div class="tiles">{tiles}</div>
 <div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list below has every incident.</div></noscript></div>
 <div class="tools" id="tools" hidden>
