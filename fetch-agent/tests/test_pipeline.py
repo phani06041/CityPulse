@@ -27,8 +27,10 @@ def env(tmp_path, monkeypatch):
     store.reset_for_tests()
     calls = []
 
-    async def fake_nominatim(q, client):
+    async def fake_nominatim(q, client, city=None):
         calls.append(q)
+        if city is not None and city.key != "bengaluru":
+            q = f"{q}|{city.key}"
         hit = PLACES.get(q.lower())
         if not hit:
             return None
@@ -535,3 +537,29 @@ def test_page_works_without_javascript(monkeypatch):
         assert p2.count('class="row r') == 3 and "11–13 of 13" in p2
         assert "tile.openstreetmap.org" in home and "cartocdn" not in home and "cdn.jsdelivr.net" in home
         assert "Report an issue" in c.get("/incident/CP-1001").text
+
+
+def test_other_cities():
+    """Hyderabad etc. use the same pipeline, their own bounding box and their own corporation."""
+    from citypulse import cities, pipeline, priority
+
+    assert cities.mentioned("Pothole near Charminar, Hyderabad").key == "hyderabad"
+    assert cities.mentioned("garbage at Andheri station mumbai").key == "mumbai"
+    assert cities.mentioned("pothole near Silk Board") is None
+    assert cities.for_point(17.3616, 78.4747).key == "hyderabad"
+    assert cities.for_point(40.0, -74.0) is None
+    assert cities.strip_city("Charminar, Hyderabad", cities.BY_KEY["hyderabad"]) == "Charminar"
+    assert priority.route("garbage", "GHMC") == "GHMC · Solid Waste Management"
+    assert priority.route("pothole", "").startswith("GBA")          # Bengaluru unchanged
+    assert priority.route("pothole", "Bengaluru West").startswith("Bengaluru West")
+
+    PLACES["charminar|hyderabad"] = (17.3616, 78.4747, "Charminar", "")
+    r = asyncio.run(pipeline.run_specialist_task("Garbage dumped near Charminar, Hyderabad", sender="u-hyd"))
+    t = r["text"]
+    assert "GHMC" in t and "Charminar" in t and "GBA" not in t, t
+    inc = store.get_incident(r["incident_id"])
+    assert inc["corporation"] == "GHMC" and not inc["ward_no"]
+
+    # Coordinates outside every covered city are refused, not filed.
+    out = asyncio.run(pipeline.run_specialist_task("Pothole at 40.7128, -74.0060", sender="u-ny"))
+    assert "outside the cities" in out["text"]

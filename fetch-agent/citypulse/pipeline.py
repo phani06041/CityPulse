@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import config, geocode, priority, staticmap, store, wards
+from . import cities, config, geocode, priority, staticmap, store, wards
 from .classify import classify
 
 LOG = logging.getLogger("citypulse.pipeline")
@@ -33,11 +33,12 @@ _RISK = {
 }
 
 _HELP = (
-    f"🏙️ **{AGENT_NAME}** · Bengaluru civic issue agent\n\n"
+    f"🏙️ **{AGENT_NAME}** · civic issue agent for {cities.NAMES}\n\n"
     "Send a photo and one line, like:\n\n"
     "- `Pothole near Marathahalli bridge, two-wheelers swerving`\n"
     "- `Garbage dumped opposite Forum Mall, Koramangala`\n"
-    "- `Streetlight out at 12.9352, 77.6245`\n\n"
+    "- `Streetlight out at 12.9352, 77.6245`\n"
+    "- `Overflowing drain near Charminar, Hyderabad` (name the city; Bengaluru is the default)\n\n"
     "Other commands: `status near Indiranagar` · `CP-1024` to see one incident.\n\n"
     f"🗺️ Live map: {config.PUBLIC_BASE_URL}/"
 )
@@ -109,8 +110,9 @@ def _card(inc: dict, *, merged: bool, already: bool, reasons: list[str], now: fl
     if config.INLINE_MAP:
         lines.append(f"![Map of {store.code(inc['id'])}]({staticmap.image_url(inc)})")
     lines.append(f"🗺️ Live map: {_incident_url(inc['id'])}")
-    lines.append("_CityPulse prepares the complaint. File it on the GBA grievance channel; "
-                 "it is not an official GBA service._")
+    city = cities.for_corporation(inc.get("corporation") or "")
+    lines.append(f"_CityPulse prepares the complaint. File it on {city.portal}; "
+                 f"it is not an official {city.corporation} service._")
     lines.append(footer)
     # ASI:One collapses single newlines into one paragraph, so separate every line.
     return "\n\n".join(lines)
@@ -127,7 +129,7 @@ def _footer(cls: dict | None, started: float) -> str:
 async def _status_near(place_text: str, started: float) -> dict:
     geo = await geocode.geocode(f"near {place_text}")
     if not geo["ok"]:
-        return {"text": f"🏙️ **{AGENT_NAME}**\n\nI couldn't find “{place_text}” in Bengaluru. "
+        return {"text": f"🏙️ **{AGENT_NAME}**\n\nI couldn't find “{place_text}” in {cities.NAMES}. "
                         "Try a well-known area or landmark."}
     rows = store.nearby_open(geo["lat"], geo["lon"], radius_m=2000, limit=5)
     head = f"🏙️ **{AGENT_NAME} · Open issues within 2 km of {place_text.title()}**"
@@ -174,6 +176,12 @@ async def _report(text: str, image_url: str | None, sender: str, started: float,
         from .classify import keyword_classify
         cls = keyword_classify(text)
 
+    if geo and geo.get("outside"):
+        return {
+            "text": (f"🏙️ **{AGENT_NAME}**\n\nThose coordinates are outside the cities CityPulse covers "
+                     f"({cities.NAMES}). Send a place in one of them.\n\n" + _footer(cls, started)),
+            "model": cls.get("model") or "keyword-rules",
+        }
     if not geo or not geo["ok"]:
         place = (geo or {}).get("place") or "that place"
         return {
@@ -190,10 +198,12 @@ async def _report(text: str, image_url: str | None, sender: str, started: float,
                          + _footer(cls, started)), "model": cls.get("model")}
 
     lat, lon = geo["lat"], geo["lon"]
-    ward = wards.lookup(lat, lon)
+    city = cities.for_point(lat, lon) or cities.BY_KEY.get(geo.get("city") or "", cities.DEFAULT)
+    ward = wards.lookup(lat, lon) if city is cities.DEFAULT else None
     ward_fields = (
         {"ward_name": ward.name, "ward_no": ward.number, "corporation": ward.corporation}
-        if ward else {"ward_name": geo.get("locality") or "", "ward_no": "", "corporation": ""}
+        if ward else {"ward_name": geo.get("locality") or "", "ward_no": "",
+                      "corporation": "" if city is cities.DEFAULT else city.corporation}
     )
     now = time.time()
     rhash = store.hash_reporter(sender)

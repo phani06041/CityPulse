@@ -55,7 +55,21 @@ CATEGORY_LABEL = {
 }
 
 
+GENERIC_DEPARTMENTS = {
+    "pothole": "Roads / Engineering",
+    "footpath": "Roads / Engineering",
+    "garbage": "Solid Waste Management",
+    "streetlight": "Street Lighting (Electrical)",
+    "waterlogging": "Storm Water Drains",
+    "other": "Ward Office (general)",
+}
+
+
 def route(category: str, corporation: str = "") -> str:
+    from . import cities
+    city = cities.for_corporation(corporation)
+    if city is not cities.DEFAULT:
+        return f"{city.corporation} · {GENERIC_DEPARTMENTS.get(category, GENERIC_DEPARTMENTS['other'])}"
     dept = DEPARTMENTS.get(category, DEPARTMENTS["other"])
     if corporation:
         corp = corporation if "corporation" in corporation.lower() else f"{corporation} City Corporation"

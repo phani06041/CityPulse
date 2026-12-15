@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from fetch_users_ping import track_shipmas_user
-from citypulse import config, geocode, pipeline, priority, staticmap, store, wards
+from citypulse import cities, config, geocode, pipeline, priority, staticmap, store, wards
 
 @asynccontextmanager
 async def _lifespan(_app):
@@ -142,7 +142,7 @@ footer{{color:var(--mut);font-size:13px;padding:18px;text-align:center}}
 @media (max-width:700px){{.tiles{{grid-template-columns:repeat(2,1fr)}} .tiles .t0{{grid-column:1/-1}} #map{{height:380px}}}}
 </style></head><body>
 <header><h1>🏙️ <a href="/" style="color:#fff;text-decoration:none">CityPulse</a></h1>
-<p>Citizen-reported civic issues in Bengaluru, merged and ranked. Not an official GBA service.</p>
+<p>Citizen-reported civic issues in Bengaluru, Hyderabad, Chennai, Mumbai, Delhi and Pune, merged and ranked. Not an official city service.</p>
 <a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener" style="margin-left:auto;background:#fff;color:#7c3aed;padding:8px 16px;border-radius:99px;text-decoration:none;font-weight:700;box-shadow:0 4px 14px #0002">💬 Raise a complaint on ASI:One</a></header>"""
 
 FOOT = """<footer>Report an issue with the form on the home page, or send a photo and one line to <a href="https://asi1.ai/ai/citypulse-bengaluru">@citypulse-bengaluru on ASI:One</a>.
@@ -275,8 +275,8 @@ btn.onclick=()=>set(!on); size(); set(on);
 """
 
 HEAD = HEAD.replace("</style>", THEME_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
-HEAD = HEAD.replace("Not an official GBA service.</p>",
-                    'Not an official GBA service.</p><span class="xm-badge">🎄 Merry Shipmas edition</span>', 1)
+HEAD = HEAD.replace("Not an official city service.</p>",
+                    'Not an official city service.</p><span class="xm-badge">🎄 Merry Shipmas edition</span>', 1)
 HEAD = HEAD + THEME_TOP.replace("{", "{{").replace("}", "}}")
 FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1).replace(
     "</footer>", '</footer><canvas id="xm-snow" aria-hidden="true"></canvas>'
@@ -294,6 +294,8 @@ function cpTiles(map){
 MAP_JS = """
 const COL={CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'};
 const PRI={CRITICAL:4,HIGH:3,MEDIUM:2,LOW:1};
+const CITIES=[{"k": "bengaluru", "n": "Bengaluru", "c": [12.9716, 77.5946], "b": [[12.73, 77.37], [13.18, 77.85]]}, {"k": "hyderabad", "n": "Hyderabad", "c": [17.385, 78.4867], "b": [[17.2, 78.2], [17.6, 78.7]]}, {"k": "chennai", "n": "Chennai", "c": [13.0827, 80.2707], "b": [[12.85, 80.05], [13.25, 80.35]]}, {"k": "mumbai", "n": "Mumbai", "c": [19.076, 72.8777], "b": [[18.88, 72.77], [19.3, 73.05]]}, {"k": "delhi", "n": "Delhi", "c": [28.6139, 77.209], "b": [[28.4, 76.83], [28.89, 77.35]]}, {"k": "pune", "n": "Pune", "c": [18.5204, 73.8567], "b": [[18.4, 73.7], [18.7, 74.05]]}];
+const cityOf=i=>(CITIES.find(c=>i.lat>=c.b[0][0]&&i.lat<=c.b[1][0]&&i.lon>=c.b[0][1]&&i.lon<=c.b[1][1])||{}).k||'';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let map=null, layer=null;
 if(window.L){ map=L.map('map',{preferCanvas:true}).setView([12.9716,77.5946],11); cpTiles(map); layer=L.layerGroup().addTo(map); }
@@ -325,9 +327,9 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
     h+=`<button ${p<pages-1?'':'disabled'} data-p="${p+1}">Next ›</button><span class="mut">${p*PER+1}–${Math.min(rows.length,(p+1)*PER)} of ${rows.length}</span>`;
     pager.innerHTML=h;
     pager.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>{ show(+b.dataset.p); list.scrollIntoView({behavior:'smooth',block:'start'}); }); };
-  const apply=()=>{ const q=$('q').value.trim().toLowerCase(), c=$('fcat').value, pr=$('fpri').value, st=$('fst').value, hd=$('fdemo').checked;
-    try{ localStorage.setItem('cpTools',JSON.stringify({sort:$('sort').value,fcat:c,fpri:pr,fst:st,fdemo:hd})); }catch(e){}
-    rows=items.filter(i=>(!c||i.category===c)&&(!pr||i.priority===pr)&&(!st||i.status===st)&&(!hd||!i.demo)
+  const apply=(moved)=>{ const cy=$('fcity').value, q=$('q').value.trim().toLowerCase(), c=$('fcat').value, pr=$('fpri').value, st=$('fst').value, hd=$('fdemo').checked;
+    try{ localStorage.setItem('cpTools',JSON.stringify({fcity:cy,sort:$('sort').value,fcat:c,fpri:pr,fst:st,fdemo:hd})); }catch(e){}
+    rows=items.filter(i=>(!cy||cityOf(i)===cy)&&(!c||i.category===c)&&(!pr||i.priority===pr)&&(!st||i.status===st)&&(!hd||!i.demo)
       &&(!q||(i.place+' '+i.ward+' '+i.code+' '+i.label).toLowerCase().includes(q))).sort(SORT[$('sort').value]||SORT.priority);
     $('count').textContent=rows.length===items.length?`${items.length} incidents`:`${rows.length} of ${items.length}`;
     if(layer){ layer.clearLayers(); const pts=[];
@@ -336,9 +338,10 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
          .addTo(layer).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
            ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
         pts.push([i.lat,i.lon]); });
-      if(pts.length&&!fitted){ map.fitBounds(pts,{padding:[30,30],maxZoom:14}); fitted=true; } }
+      const C=CITIES.find(x=>x.k===cy);
+      if(moved===true||!fitted){ if(pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14}); else if(C) map.fitBounds(C.b); fitted=true; } }
     show(0); };
-  ['sort','fcat','fpri','fst','fdemo'].forEach(id=>$(id).onchange=apply); $('q').oninput=apply;
+  ['sort','fcat','fpri','fst','fdemo'].forEach(id=>$(id).onchange=apply); $('fcity').onchange=()=>apply(true); $('q').oninput=apply;
   apply();
 });
 """
@@ -351,6 +354,7 @@ class WebReport(BaseModel):
     lon: float | None = None
     image: str | None = None      # data:image/jpeg;base64,... (resized in the browser)
     client_id: str = ""           # random id kept in the browser, so repeat reports merge
+    city: str = ""                # key from citypulse.cities (blank = Bengaluru)
 
 
 _RATE: dict[str, deque] = defaultdict(deque)
@@ -376,8 +380,12 @@ async def web_report(body: WebReport, request: Request):
         raise HTTPException(429, "Too many reports from here. Try again in an hour.")
     text = (body.text or "").strip()[:500]
     where = (body.where or "").strip()[:200]
-    if body.lat is not None and body.lon is not None and 12.0 < body.lat < 14.0 and 77.0 < body.lon < 78.5:
+    if body.lat is not None and body.lon is not None and cities.for_point(body.lat, body.lon):
         where = f"{where} {body.lat:.5f}, {body.lon:.5f}".strip()
+    city = cities.BY_KEY.get(body.city or "")
+    if where and city and city is not cities.DEFAULT and not cities.mentioned(where) \
+            and not (body.lat is not None and body.lon is not None and cities.for_point(body.lat, body.lon)):
+        where = f"{where}, {city.name}"
     image = body.image if body.image and body.image.startswith("data:image/") else None
     if image and len(image) > _MAX_IMAGE_CHARS:
         raise HTTPException(413, "Photo too large. Try a smaller one.")
@@ -468,20 +476,22 @@ async def map_png(code: str):
 
 @app.get("/api/reverse")
 async def web_reverse(lat: float, lon: float):
-    """Readable place for 'Use my location' (Bengaluru area only)."""
-    if not (12.0 < lat < 14.0 and 77.0 < lon < 78.5):
-        return {"place": ""}
-    return {"place": await geocode.reverse(lat, lon)}
+    """Readable place for 'Use my location' (covered cities only)."""
+    city = cities.for_point(lat, lon)
+    if not city:
+        return {"place": "", "city": ""}
+    return {"place": await geocode.reverse(lat, lon), "city": city.key}
 
 
 REPORT_FORM = """
 <div class="card" id="report">
   <h2 style="margin:0 0 4px">📣 Report an issue</h2>
-  <p class="mut" style="margin:0 0 10px">Pothole, garbage or a broken streetlight in Bengaluru? Same agent as
+  <p class="mut" style="margin:0 0 10px">Pothole, garbage or a broken streetlight in Bengaluru, Hyderabad, Chennai, Mumbai, Delhi or Pune? Same agent as
   <a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener">@citypulse-bengaluru on ASI:One</a>. Reports of the same problem get merged.</p>
   <form id="rf" method="post" action="/report">
     <textarea id="rt" name="text" rows="2" maxlength="500" placeholder="What's wrong? e.g. Big pothole, two-wheelers swerving" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"></textarea>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+      <select id="rc" name="city" aria-label="City" style="font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"><option value="bengaluru">Bengaluru</option><option value="hyderabad">Hyderabad</option><option value="chennai">Chennai</option><option value="mumbai">Mumbai</option><option value="delhi">Delhi</option><option value="pune">Pune</option></select>
       <input id="rw" name="where" maxlength="200" placeholder="Where? Landmark + area, e.g. near Silk Board junction" style="flex:1;min-width:220px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)">
       <button type="button" id="loc">📍 Use my location</button>
       <label class="mut" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="file" id="rp" accept="image/*"> 📷 Photo (optional)</label>
@@ -509,13 +519,13 @@ $('loc').onclick=()=>{ if(!navigator.geolocation){$('rmsg').textContent='Locatio
   navigator.geolocation.getCurrentPosition(async p=>{lat=p.coords.latitude; lon=p.coords.longitude;
       const coords=`${lat.toFixed(5)}, ${lon.toFixed(5)}`; $('rw').value=coords; $('rmsg').textContent='📍 Got your location';
       try{ const r=await fetch(`/api/reverse?lat=${lat}&lon=${lon}`); const j=await r.json();
-        if(j.place){ $('rw').value=j.place; } }catch(e){}
+        if(j.place){ $('rw').value=j.place; } if(j.city){ $('rc').value=j.city; } }catch(e){}
     },
     ()=>{$('rmsg').textContent='Could not get your location. Type a landmark instead.';},{timeout:8000});};
 $('rw').oninput=()=>{ lat=lon=null; };
 $('asi').onclick=async()=>{
   const t=$('rt').value.trim()||'Pothole, two-wheelers swerving', w=$('rw').value.trim();
-  const msg='@citypulse-bengaluru '+t+(w?' at '+w:'');
+  const cn=$('rc').options[$('rc').selectedIndex].text; const msg='@citypulse-bengaluru '+t+(w?' at '+w+($('rc').value!=='bengaluru'&&!w.toLowerCase().includes(cn.toLowerCase())?', '+cn:''):'');
   let copied=false; try{ await navigator.clipboard.writeText(msg); copied=true; }catch(e){}
   window.open('https://asi1.ai/ai/citypulse-bengaluru','_blank','noopener');
   $('rmsg').textContent=copied?'📋 Copied! Paste it into the ASI:One chat and send (attach a photo there if you have one).'
@@ -530,7 +540,7 @@ const md=t=>{const e=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
    .replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1">$1</a>').replace(/\n/g,'<br>');};
 $('rf').onsubmit=async e=>{ e.preventDefault(); const t0=Date.now(); $('rs').disabled=true; $('rmsg').textContent='CityPulse is working on it…';
   try{ const r=await fetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({text:$('rt').value,where:$('rw').value,lat,lon,image:img,client_id:cid})});
+        body:JSON.stringify({text:$('rt').value,where:$('rw').value,city:$('rc').value,lat,lon,image:img,client_id:cid})});
     const j=await r.json(); if(!r.ok) throw new Error(j.error||j.detail||('Error '+r.status));
     $('rout').style.display='block'; $('rout').innerHTML='<blockquote>'+md(j.text)+'</blockquote>';
     $('rmsg').textContent=`Done in ${((Date.now()-t0)/1000).toFixed(1)} s`+(j.incident?` · ${j.incident}`:'');
@@ -591,6 +601,7 @@ def index(page: int = 1, msg: str = ""):
 <main>{note}{REPORT_FORM}<div class="tiles">{tiles}</div>
 <div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list below has every incident.</div></noscript></div>
 <div class="tools" id="tools" hidden>
+<select id="fcity" aria-label="City"><option value="">All cities</option><option value="bengaluru">Bengaluru</option><option value="hyderabad">Hyderabad</option><option value="chennai">Chennai</option><option value="mumbai">Mumbai</option><option value="delhi">Delhi</option><option value="pune">Pune</option></select>
 <input id="q" type="search" placeholder="Search place, ward or CP-number" aria-label="Search">
 <select id="sort" aria-label="Sort"><option value="priority">Sort: Priority</option><option value="new">Newest first</option>
 <option value="old">Oldest first</option><option value="sev">Severity</option><option value="reports">Most reports</option>
@@ -611,7 +622,8 @@ async def form_report(request: Request):
     raw = (await request.body())[:4000].decode("utf-8", "replace")
     form = {k: v[0] for k, v in parse_qs(raw).items()}
     try:
-        res = await web_report(WebReport(text=form.get("text", ""), where=form.get("where", "")), request)
+        res = await web_report(WebReport(text=form.get("text", ""), where=form.get("where", ""),
+                                         city=form.get("city", "")), request)
     except HTTPException as exc:
         return index(1, f"⚠️ {_e(exc.detail)}")
     code = res.get("incident")

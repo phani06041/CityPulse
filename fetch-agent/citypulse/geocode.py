@@ -1,4 +1,4 @@
-"""Place extraction + OpenStreetMap Nominatim geocoding, biased to Bengaluru.
+"""Place extraction + OpenStreetMap Nominatim geocoding, bounded to the covered city (default Bengaluru).
 
 Nominatim usage policy: real User-Agent, at most 1 request per second, cache results.
 """
@@ -12,7 +12,7 @@ import time
 
 import httpx
 
-from . import config, store
+from . import cities, config, store
 
 LOG = logging.getLogger("citypulse.geocode")
 
@@ -20,7 +20,7 @@ _PREP_RE = re.compile(
     r"\b(near|at|on|in front of|in|opposite|opp\.?|behind|outside|beside|next to|around|along|off)\s+(?:the\s+)?",
     re.I,
 )
-_COORD_RE = re.compile(r"(1[23]\.\d{3,})\s*,\s*(77\.\d{3,})")
+_COORD_RE = re.compile(r"(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})")
 # Words that help a human but often make Nominatim miss.
 _LANDMARK_WORDS = re.compile(
     r"\b(bridge|flyover|signal|junction|circle|cross|main|stop|bus stop|metro station|metro|"
@@ -169,7 +169,7 @@ _lock = asyncio.Lock()
 _last_call = 0.0
 
 
-async def _nominatim(query: str, client: httpx.AsyncClient) -> dict | None:
+async def _nominatim(query: str, client: httpx.AsyncClient, city: "cities.City" = cities.DEFAULT) -> dict | None:
     global _last_call
     async with _lock:
         wait = 1.05 - (time.monotonic() - _last_call)
@@ -179,12 +179,12 @@ async def _nominatim(query: str, client: httpx.AsyncClient) -> dict | None:
         r = await client.get(
             config.NOMINATIM_URL,
             params={
-                "q": f"{query}, Bengaluru",
+                "q": f"{query}, {city.name}",
                 "format": "jsonv2",
                 "limit": 1,
                 "addressdetails": 1,
                 "countrycodes": "in",
-                "viewbox": config.BLR_VIEWBOX,
+                "viewbox": city.viewbox,
                 "bounded": 1,
             },
             headers={"User-Agent": config.NOMINATIM_UA, "Accept-Language": "en"},
@@ -215,12 +215,23 @@ async def geocode(text: str) -> dict:
 
     coords = extract_coords(text)
     if coords:
-        base.update(ok=True, lat=coords[0], lon=coords[1], source="coords",
-                    display_name=f"{coords[0]:.5f}, {coords[1]:.5f}")
+        city = cities.for_point(*coords)
+        base.update(ok=city is not None, lat=coords[0], lon=coords[1], source="coords",
+                    display_name=f"{coords[0]:.5f}, {coords[1]:.5f}", city=city.key if city else "")
+        if city is None:
+            base["outside"] = True
         base["latency_ms"] = int((time.perf_counter() - started) * 1000)
         return base
 
-    hit = alias_lookup(place) or alias_lookup(text)
+    city = cities.mentioned(text) or cities.DEFAULT
+    base["city"] = city.key
+    if city is not cities.DEFAULT:
+        phrases = [cities.strip_city(p_, city) for p_ in phrases]
+        phrases = [p_ for p_ in phrases if p_ and cities.mentioned(p_) is None] or phrases
+        place = ", ".join(phrases)[:120]
+        base["place"] = place
+
+    hit = (alias_lookup(place) or alias_lookup(text)) if city is cities.DEFAULT else None
     if hit:
         hit = dict(hit)
         # Keep the citizen's fuller wording ("Outer Ring Road, Bellandur flyover") when it names the alias.
@@ -235,12 +246,13 @@ async def geocode(text: str) -> dict:
             for q in _candidates(phrases):
                 if time.perf_counter() - started > config.GEOCODE_TIMEOUT:
                     break
-                cached = store.geocache_get(q)
+                ck = q if city is cities.DEFAULT else f"{q}|{city.key}"
+                cached = store.geocache_get(ck)
                 if cached is not None:
                     hit = cached or None  # {} cached = known miss
                 else:
-                    hit = await _nominatim(q, client)
-                    store.geocache_put(q, hit or {})
+                    hit = await _nominatim(q, client, city)
+                    store.geocache_put(ck, hit or {})
                 if hit:
                     base.update(hit, ok=True, source="nominatim", matched_query=q)
                     break

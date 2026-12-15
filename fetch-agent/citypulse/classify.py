@@ -31,7 +31,7 @@ _SEVERITY_UP = ("huge", "large", "deep", "dangerous", "accident", "fell", "injur
 _SEVERITY_DOWN = ("small", "minor", "slight")
 
 VISION_PROMPT = (
-    "You are triaging a citizen photo of a civic problem in Bengaluru. "
+    "You are triaging a citizen photo of a civic problem in an Indian city. "
     "Reply with ONLY a JSON object, no prose: "
     '{"category": one of ["pothole","garbage","streetlight","waterlogging","footpath","other"], '
     '"severity": integer 1-5 (5 = immediate safety risk), '
