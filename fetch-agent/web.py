@@ -31,6 +31,9 @@ async def _lifespan(_app):
 
 
 app = FastAPI(title="CityPulse", docs_url=None, redoc_url=None, lifespan=_lifespan)
+# Demo video files (static/demo/): served with range requests so the video can seek.
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+app.mount("/demo", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "demo")), name="demo")
 
 
 def _e(v) -> str:
@@ -326,6 +329,10 @@ CREDITS = ('<div class="ms-credits">Built for Merry Shipmas 2026 — Fetch.ai ×
            '" target="_blank" rel="noopener">Agentverse</a></div>')
 
 
+# Paste the voiced YouTube link here, or set DEMO_VIDEO_URL on Render (no code change).
+DEFAULT_DEMO_VIDEO = ""
+
+
 def _youtube_id(url: str) -> str:
     """The 11-character video id from any usual YouTube link, or ""."""
     m = re.search(r"(?:youtu\.be/|[?&]v=|/(?:embed|shorts|live)/)([A-Za-z0-9_-]{11})", url or "")
@@ -333,14 +340,14 @@ def _youtube_id(url: str) -> str:
 
 
 def demo_video_html() -> str:
-    """'Watch the demo' block. Set DEMO_VIDEO_URL (a YouTube link) on Render to show it."""
-    vid = _youtube_id(os.environ.get("DEMO_VIDEO_URL", ""))
-    if not vid:
-        return ""
-    return ('<section class="ms-demo" id="demo"><h2>🎬 Watch the demo</h2><div class="ms-frame">'
-            f'<iframe src="https://www.youtube-nocookie.com/embed/{vid}?rel=0" title="CityPulse demo video" loading="lazy" '
-            'allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>'
-            '</div></section>')
+    """'Watch the demo' block. A YouTube link in DEMO_VIDEO_URL (Render env) wins; otherwise the mp4 in static/demo/."""
+    vid = _youtube_id(os.environ.get("DEMO_VIDEO_URL", DEFAULT_DEMO_VIDEO))
+    player = (f'<iframe src="https://www.youtube-nocookie.com/embed/{vid}?rel=0" title="CityPulse demo video" loading="lazy" '
+              'allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>'
+              if vid else
+              '<video controls playsinline preload="none" poster="/demo/citypulse-demo-poster.jpg">'
+              '<source src="/demo/citypulse-demo.mp4" type="video/mp4"></video>')
+    return f'<section class="ms-demo" id="demo"><h2>🎬 Watch the demo</h2><div class="ms-frame">{player}</div></section>'
 
 
 MS_CSS = """
@@ -348,7 +355,7 @@ MS_CSS = """
 .ms-credits a{color:#7c3aed;font-weight:600}
 .ms-demo{margin:22px 0}.ms-demo h2{margin:0 0 10px;font-size:20px}
 .ms-frame{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#000;box-shadow:0 10px 30px #0002}
-.ms-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.ms-frame iframe,.ms-frame video{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 """
 HEAD = HEAD.replace("</style>", MS_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
 FOOT = FOOT.replace("</footer>", "<br><br>" + CREDITS + "</footer>", 1)
