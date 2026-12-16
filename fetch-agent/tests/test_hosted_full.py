@@ -106,7 +106,7 @@ def test_alias_and_unknown_place(hosted):
     run = hosted["run_task"]
     assert "Central Silk Board Junction" in run("Huge pothole near Silk Board junction", None, "a")
     t = run("pothole near nowhereville", None, "b")
-    assert "couldn't pin" in t
+    assert "couldn't find" in t
     # Misses are cached, so the same unknown place doesn't hit Nominatim twice.
     n = len(hosted["_calls"]["nominatim"])
     run("pothole near nowhereville", None, "c")
@@ -225,12 +225,12 @@ def test_questions_get_the_intro_not_a_geocode_error(hosted):
     for q in ("Tell me what you were created to do", "@city-pulse-936 what can you do?", "who are you",
               "How does this work", "Hello!"):
         t = run(q, None, "dan")
-        assert "Send a photo" in t and "couldn't pin" not in t, q
+        assert "Send a photo" in t and "couldn't find" not in t, q
         assert hosted["_CARD"]["value"][0] == "custom"
     t = run("asdf qwerty", None, "dan")
     assert "Send a photo" in t
     t = run("Pothole somewhere unknownplace", None, "dan")
-    assert "couldn't pin" in t
+    assert "couldn't find" in t
 
 
 def test_reports_get_the_gba_ward(hosted):
@@ -249,3 +249,14 @@ def test_other_cities_hosted(hosted):
     assert "outside the cities" in hosted["run_task"]("Pothole at 40.7128, -74.0060", None, "ny-user")
     # Bengaluru is unchanged.
     assert "GBA" in hosted["run_task"]("Pothole near Marathahalli bridge", None, "blr-user")
+
+
+def test_place_only_follow_up_hosted(hosted):
+    """After 'couldn't find the place', replying with only the place files the earlier report."""
+    run = hosted["run_task"]
+    t = run("Big pothole near nowhereville, bikes swerving", None, "fu")
+    assert "Reply with just the place" in t
+    t = run("Marathahalli bridge", None, "fu")
+    assert "CP-" in t and "Pothole" in t, t
+    # Questions still get the intro, even with nothing pending.
+    assert "Send a photo" in run("what can you do?", None, "fu")

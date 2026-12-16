@@ -144,8 +144,27 @@ def test_outside_wards_uses_osm_locality():
 
 def test_unknown_place_asks_for_landmark():
     r = run("pothole near nowhereville", sender="a")
-    assert "couldn't pin" in r["text"]
+    assert "couldn't find" in r["text"] and "Reply with just the place" in r["text"]
+    assert r.get("needs_place") and r.get("place_tried") == "nowhereville"
     assert store.stats()["total"] == 0
+
+
+def test_place_only_follow_up_completes_the_report():
+    """After 'couldn't find the place', a reply with only the place files the earlier report."""
+    from citypulse import pipeline
+    pipeline._PENDING.clear()
+    r = run("Big pothole near nowhereville, bikes swerving", sender="fu")
+    assert r.get("needs_place")
+    r = run("Marathahalli bridge", sender="fu")
+    assert "CP-1001" in r["text"] and "Pothole" in r["text"], r["text"]
+    reps = store.get_reports(1001)
+    assert reps and "bikes swerving" in (reps[0]["text"] or "")
+    # Pending is cleared: the next unrelated message is handled normally.
+    assert "fu" not in pipeline._PENDING
+    # A new issue (not just a place) is a new report, not a follow-up.
+    run("pothole near nowhereville", sender="fu2")
+    r = run("Garbage dumped near Marathahalli bridge", sender="fu2")
+    assert "Garbage" in r["text"]
 
 
 def test_status_near_and_show():

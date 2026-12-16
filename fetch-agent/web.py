@@ -169,6 +169,19 @@ button:hover{{filter:brightness(1.05);transform:translateY(-1px)}}
 .tools{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}}
 .tools input[type=search],.tools select{{padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit}}
 .tools input[type=search]{{flex:1 1 220px}}
+.split{{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;margin-top:14px;align-items:start}}
+.split #map{{height:620px;position:sticky;top:10px}}
+.side{{max-height:620px;overflow:auto;border-radius:16px;scrollbar-width:thin}}
+.side .list{{margin-top:0}} .side .pager{{position:sticky;bottom:0;background:var(--card);margin:0;padding:10px 0;border-radius:0 0 16px 16px}}
+.row.hl{{outline:3px solid #7c3aed;outline-offset:-3px;background:#f5f3ff}}
+.row .fly{{border:0;background:none;padding:2px 6px;font-size:18px;cursor:pointer}}
+.vt{{display:none;gap:0;margin-top:14px;border:1px solid var(--line);border-radius:12px;overflow:hidden;width:max-content}}
+.vt button{{border:0;border-radius:0;padding:9px 18px;background:var(--card)}} .vt button.on{{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff}}
+.tile[data-f]{{cursor:pointer}} .tile[data-f]:hover{{transform:translateY(-2px)}}
+.needplace{{outline:3px solid #f97316!important;outline-offset:1px;background:#fff7ed!important}}
+@keyframes cppulse{{0%,100%{{box-shadow:0 0 0 0 #06b6d466}}50%{{box-shadow:0 0 0 8px #06b6d400}}}} .pulse{{animation:cppulse 1.2s ease-in-out 4}}
+@media (max-width:960px){{.split{{grid-template-columns:1fr}} .split #map{{position:static;height:420px}} .side{{max-height:none;overflow:visible}}
+  .vt{{display:inline-flex}} .split.v-list #map{{display:none}} .split.v-map .side{{display:none}}}}
 .pager{{display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;margin:14px 0}}
 .pager button{{min-width:38px;border-radius:99px;border-color:#ddd6fe;color:#5b21b6}}
 .pager button.on{{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff;border:0}}
@@ -391,11 +404,23 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
   const SORT={priority:(a,b)=>b.score-a.score||b.last_seen-a.last_seen, new:(a,b)=>b.last_seen-a.last_seen, old:(a,b)=>a.first_seen-b.first_seen,
     sev:(a,b)=>b.severity-a.severity||(PRI[b.priority]||0)-(PRI[a.priority]||0), reports:(a,b)=>b.reports-a.reports||b.last_seen-a.last_seen,
     place:(a,b)=>a.place.localeCompare(b.place), ward:(a,b)=>(a.ward||'~').localeCompare(b.ward||'~')||b.score-a.score};
+  const MK={}; const wide=()=>window.matchMedia('(min-width:961px)').matches;
+  const split=$('split'), vt=$('vt');
+  const setView=v=>{ split.classList.toggle('v-list',v==='list'); split.classList.toggle('v-map',v==='map');
+    vt.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===v)); try{localStorage.setItem('cpView2',v);}catch(e){}
+    if(v==='map'&&map) setTimeout(()=>map.invalidateSize(),50); };
+  vt.querySelectorAll('button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
+  setView(new URLSearchParams(location.search).get('view')||(()=>{try{return localStorage.getItem('cpView2')}catch(e){return null}})()||'list');
+  const hl=(code,on)=>{ const m=MK[code]; if(m){ m.setStyle({weight:on?5:2,color:on?'#111827':'#fff'}); if(on) m.bringToFront(); } };
   const row=i=>{ const d=document.createElement('a'); d.className='row r'+i.priority; d.href='/incident/'+encodeURIComponent(i.code); d.style.textDecoration='none'; d.style.color='inherit';
+    d.dataset.code=i.code; d.onmouseenter=()=>hl(i.code,true); d.onmouseleave=()=>hl(i.code,false);
     d.innerHTML=`<span class="emo">${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
       <span class="mut">${i.ward?'· '+esc(i.ward):''} · ${ago(i.last_seen)}</span></span>
       <span class="mut">${i.reports} report${i.reports>1?'s':''}</span>
-      ${(i.status==='resolved'||i.status==='fixed')?'<span class="pill demo">fixed</span>':''}${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`; return d; };
+      ${(i.status==='resolved'||i.status==='fixed')?'<span class="pill demo">fixed</span>':''}${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span><button type="button" class="fly" title="Show on map" aria-label="Show ${esc(i.code)} on the map">📍</button>`;
+    d.querySelector('.fly').onclick=e=>{ e.preventDefault(); e.stopPropagation(); if(!map||!MK[i.code]) return;
+      if(!wide()) setView('map'); map.flyTo([i.lat,i.lon],Math.max(map.getZoom(),15),{duration:.6}); setTimeout(()=>MK[i.code].openPopup(),650); };
+    return d; };
   let rows=[], fitted=!!view;  // a saved view (coming back from an incident) wins over auto-fit
   const PER=10;
   const show=p=>{ const pages=Math.ceil(rows.length/PER); list.replaceChildren(...rows.slice(p*PER,(p+1)*PER).map(row));
@@ -412,16 +437,25 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
     rows=items.filter(i=>(!cy||cityOf(i)===cy)&&(!c||i.category===c)&&(!pr||i.priority===pr)&&(!st||(st==='open'?i.status==='open':i.status!=='open'))&&(!hd||!i.demo)
       &&(!q||(i.place+' '+i.ward+' '+i.code+' '+i.label).toLowerCase().includes(q))).sort(SORT[$('sort').value]||SORT.priority);
     $('count').textContent=rows.length===items.length?`${items.length} incidents`:`${rows.length} of ${items.length}`;
-    if(layer){ layer.clearLayers(); const pts=[];
+    if(layer){ layer.clearLayers(); for(const k in MK) delete MK[k]; const pts=[];
       rows.forEach(i=>{ const r=6+Math.min(i.reports,8)*2;
-        L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2})
-         .addTo(layer).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
+        const mk=L.circleMarker([i.lat,i.lon],{radius:r,color:'#fff',fillColor:COL[i.priority]||'#7c3aed',fillOpacity:.85,weight:2});
+        MK[i.code]=mk;
+        mk.on('click',()=>{ const el=list.querySelector(`[data-code="${CSS.escape(i.code)}"]`); list.querySelectorAll('.row.hl').forEach(x=>x.classList.remove('hl'));
+          if(el){ el.classList.add('hl'); if(wide()) el.scrollIntoView({behavior:'smooth',block:'nearest'}); } });
+        mk.addTo(layer).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
            ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
         pts.push([i.lat,i.lon]); });
       const C=CITIES.find(x=>x.k===cy);
       if(moved===true||!fitted){ if(pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14}); else if(C) map.fitBounds(C.b); fitted=true; } }
     show(0); };
   ['sort','fcat','fpri','fst','fdemo'].forEach(id=>$(id).onchange=apply); $('fcity').onchange=()=>apply(true); $('q').oninput=apply;
+  // Stat tiles double as quick filters.
+  const TF={hp:()=>{ $('fst').value='open'; $('fpri').value=''; $('sort').value='priority'; },
+            dup:()=>{ $('sort').value='reports'; }, all:()=>{ ['fcat','fpri','fst','q'].forEach(id=>$(id).value=''); $('sort').value='priority'; }};
+  document.querySelectorAll('.tile').forEach(t=>{ const k=t.textContent.toLowerCase(); const f=/high priority/.test(k)?'hp':/duplicate/.test(k)?'dup':/total|unique/.test(k)?'all':'';
+    if(!f) return; t.dataset.f=f; t.tabIndex=0; t.title='Show these in the list';
+    t.onclick=()=>{ TF[f](); apply(); if(!wide()) setView('list'); split.scrollIntoView({behavior:'smooth',block:'start'}); }; });
   apply();
 });
 """
@@ -477,7 +511,8 @@ async def web_report(body: WebReport, request: Request):
     res = await pipeline.run_specialist_task(text, image_url=image, sender=sender, where=where)
     inc_id = res.get("incident_id")
     return {"text": res.get("text", ""), "model": res.get("model"), "latency_ms": res.get("latency_ms"),
-            "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False)}
+            "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False),
+            "needs_place": bool(res.get("needs_place")), "place_tried": res.get("place_tried") or ""}
 
 
 class AgentChat(BaseModel):
@@ -595,6 +630,7 @@ REPORT_FORM = """
 </div>"""
 
 REPORT_JS = r"""
+const escR=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 (function(){
 const $=id=>document.getElementById(id); let lat=null, lon=null, img=null;
 let cid; try{cid=localStorage.getItem('cp_cid')||(Math.random().toString(36).slice(2)+Date.now().toString(36)); localStorage.setItem('cp_cid',cid);}catch(e){cid=Math.random().toString(36).slice(2);}
@@ -627,6 +663,14 @@ $('rf').onsubmit=async e=>{ e.preventDefault(); const t0=Date.now(); $('rs').dis
   try{ const r=await fetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({text:$('rt').value,where:$('rw').value,city:$('rc').value,lat,lon,image:img,client_id:cid})});
     const j=await r.json(); if(!r.ok) throw new Error(j.error||j.detail||('Error '+r.status));
+    $('rw').classList.remove('needplace'); $('loc').classList.remove('pulse');
+    if(j.needs_place){
+      $('rout').style.display='none';
+      const tried=j.place_tried?`“${j.place_tried}”`:'that place';
+      $('rmsg').innerHTML=`📍 Couldn't find ${escR(tried)} on the map. Add a <b>landmark + area</b>, like <i>near Forum Mall, Koramangala</i> (name the city if it isn't Bengaluru), or tap <b>📍 Use my location</b>. Then press Send again.`;
+      $('rw').classList.add('needplace'); $('loc').classList.add('pulse'); $('rw').focus(); $('rw').select();
+      return;
+    }
     $('rout').style.display='block'; $('rout').innerHTML='<blockquote>'+md(j.text)+'</blockquote>';
     $('rmsg').textContent=`Done in ${((Date.now()-t0)/1000).toFixed(1)} s`+(j.incident?` · ${j.incident}`:'');
     if(j.incident) setTimeout(()=>location.reload(),6000);
@@ -684,7 +728,7 @@ def index(page: int = 1, msg: str = ""):
            '<a href="/" target="_blank" rel="noopener">Open it full size ↗</a> for the live map and reporting.</div>')
     return HEAD.format(title="CityPulse · Civic issues map for Indian cities") + bar + f"""
 <main>{note}{REPORT_FORM}<div class="tiles">{tiles}</div>
-<div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list below has every incident.</div></noscript></div>
+<div class="vt" id="vt" role="tablist" aria-label="View"><button type="button" data-v="map" role="tab">🗺️ Map</button><button type="button" data-v="list" role="tab">📋 List</button></div>
 <div class="tools" id="tools" hidden>
 <select id="fcity" aria-label="City"><option value="">All cities</option><option value="bengaluru">Bengaluru</option><option value="hyderabad">Hyderabad</option><option value="chennai">Chennai</option><option value="mumbai">Mumbai</option><option value="delhi">Delhi</option><option value="pune">Pune</option></select>
 <input id="q" type="search" placeholder="Search place, ward or CP-number" aria-label="Search">
@@ -695,7 +739,9 @@ def index(page: int = 1, msg: str = ""):
 <select id="fpri" aria-label="Priority"><option value="">All priorities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select>
 <select id="fst" aria-label="Status"><option value="">Open + fixed</option><option value="open">Open only</option><option value="resolved">Fixed only</option></select>
 <label class="mut"><input type="checkbox" id="fdemo"> hide demo</label>
-<span class="mut" id="count"></span></div><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div>{demo_video_html()}</main>
+<span class="mut" id="count"></span></div>
+<div class="split" id="split"><div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list has every incident.</div></noscript></div>
+<div class="side" id="side"><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></div></div>{demo_video_html()}</main>
 <script>{FRAME_JS}</script><script>{TILES_JS}</script><script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
 
 

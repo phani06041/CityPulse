@@ -183,13 +183,21 @@ async def _report(text: str, image_url: str | None, sender: str, started: float,
             "model": cls.get("model") or "keyword-rules",
         }
     if not geo or not geo["ok"]:
-        place = (geo or {}).get("place") or "that place"
+        place = (geo or {}).get("place") or ""
+        if sender:
+            _PENDING[sender] = (text, image_url, time.time())
+        tried = f"“{place}”" if place else "where this is"
         return {
-            "text": (f"🏙️ **{AGENT_NAME}**\n\nI understood: {priority.CATEGORY_LABEL[cls['category']][0]} "
-                     f"{priority.CATEGORY_LABEL[cls['category']][1]}, but I couldn't pin “{place}” on the map.\n\n"
-                     "Reply with a landmark and area, like `near Forum Mall, Koramangala`, "
-                     "or paste coordinates like `12.9352, 77.6245`.\n\n" + _footer(cls, started)),
+            "text": (f"🏙️ **{AGENT_NAME}**\n\n📍 I understood: {priority.CATEGORY_LABEL[cls['category']][0]} "
+                     f"{priority.CATEGORY_LABEL[cls['category']][1]}, but I couldn't find {tried} on the map.\n\n"
+                     "**Reply with just the place**, for example:\n\n"
+                     "- `near Forum Mall, Koramangala` (a landmark + the area)\n"
+                     "- `Charminar, Hyderabad` (name the city if it isn't Bengaluru)\n"
+                     "- `12.9352, 77.6245` (coordinates)\n\n"
+                     "I'll add it to this report, so you don't need to type the issue again.\n\n"
+                     + _footer(cls, started)),
             "model": cls.get("model") or "keyword-rules",
+            "needs_place": True, "place_tried": place,
         }
 
     if cls["category"] == "other" and cls.get("source") == "vision" and not cls.get("is_civic_issue", True):
@@ -277,6 +285,22 @@ def clean_text(text: str) -> str:
 _STATUS_RE = re.compile(r"^\s*(?:status|what'?s|issues|show)\s+(?:near|in|around|at)\s+(.+)$", re.I)
 
 
+# Reports waiting for a place, keyed by sender: (text, image_url, ts). In memory; a restart just forgets them.
+_PENDING: dict[str, tuple[str, str | None, float]] = {}
+PENDING_TTL = 15 * 60
+
+
+def _looks_like_place_only(text: str) -> bool:
+    """A short reply that names a place (or coordinates) and doesn't describe a new issue."""
+    from .classify import keyword_classify
+    t = (text or "").strip()
+    if not t or len(t) > 120 or store.parse_code(t) or _STATUS_RE.match(t):
+        return False
+    if t.lower() in ("help", "hi", "hello", "start", "?", "cancel", "stop"):
+        return False
+    return keyword_classify(t)["category"] == "other"
+
+
 async def run_specialist_task(user_text: str, *, image_url: str | None = None, sender: str = "",
                               history: list | None = None, where: str | None = None) -> dict:
     """Entry point used by the uAgent. Returns {"text", "model", "latency_ms", ...}."""
@@ -284,7 +308,15 @@ async def run_specialist_task(user_text: str, *, image_url: str | None = None, s
     text = clean_text(user_text)
     low = text.lower()
 
-    if low in ("", "help", "hi", "hello", "start", "?") and not image_url and not where:
+    pend = _PENDING.get(sender) if sender and not where and not image_url else None
+    if pend and time.time() - pend[2] > PENDING_TTL:
+        _PENDING.pop(sender, None)
+        pend = None
+    if pend and _looks_like_place_only(text):
+        # Follow-up to "I couldn't find the place": this message is the place for the earlier report.
+        _PENDING.pop(sender, None)
+        result = await _report(pend[0], pend[1], sender, started, where=text)
+    elif low in ("", "help", "hi", "hello", "start", "?") and not image_url and not where:
         result = {"text": _HELP}
     elif not where and (m := _STATUS_RE.match(text)):
         result = await _status_near(m.group(1).strip(" ?."), started)

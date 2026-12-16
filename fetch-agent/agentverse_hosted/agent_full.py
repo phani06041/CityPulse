@@ -814,13 +814,27 @@ def show_incident(iid, started):
     return _card(inc, inc["report_count"] > 1, False, reasons, now, _footer(None, started), view=True)
 
 
-def report(text, image_url, sender, started):
+# Reports waiting for a place, keyed by sender: (text, image_url, ts). In memory; a restart just forgets them.
+_PENDING = {}
+PENDING_TTL = 15 * 60
+
+
+def _looks_like_place_only(text):
+    t = (text or "").strip()
+    if not t or len(t) > 120 or re.search(r"CP-?\d", t, re.I) or _STATUS_RE.match(t) or _ACTION_RE.match(t):
+        return False
+    if t.lower().strip(" !.?") in ("help", "hi", "hello", "hey", "start", "menu", "cancel", "stop"):
+        return False
+    return keyword_classify(t)["category"] == "other"
+
+
+def report(text, image_url, sender, started, where=None):
     # Photo reading and place lookup run one after the other here (no threads in hosted code):
     # place first (usually fast), then the photo with whatever time is left.
-    geo = geocode(text, budget=5.0)
+    geo = geocode(f"at {where}" if where else text, budget=5.0)
     cls = classify(text, image_url, budget=max(2.0, 12.0 - (time.monotonic() - started)))
     emoji, label = CATEGORY_LABEL[cls["category"]]
-    if not geo["ok"] and cls["category"] == "other" and not image_url:
+    if not geo["ok"] and cls["category"] == "other" and not image_url and not where:
         # Not a place and not an issue type: probably a question or small talk, so show what I do.
         _set_card(help_card())
         return HELP + f"[🗺️ **Open the live map**]({_base_url()}/) · [📣 **Report on the web**]({_base_url()}/#report)"
@@ -828,9 +842,15 @@ def report(text, image_url, sender, started):
         return (f"🏙️ **{AGENT_NAME}**\n\nThose coordinates are outside the cities CityPulse covers "
                 f"({CITY_NAMES}). Send a place in one of them.\n\n" + _footer(cls, started))
     if not geo["ok"]:
-        return (f"🏙️ **{AGENT_NAME}**\n\nI understood: {emoji} {label}, but I couldn't pin “{geo['place'] or 'that place'}” "
-                "on the map.\n\nReply with a landmark and area, like _near Forum Mall, Koramangala_, "
-                "or paste coordinates like _12.9352, 77.6245_.\n\n" + _footer(cls, started))
+        if sender:
+            _PENDING[sender] = (text, image_url, time.time())
+        tried = f"“{geo['place']}”" if geo.get("place") else "where this is"
+        return (f"🏙️ **{AGENT_NAME}**\n\n📍 I understood: {emoji} {label}, but I couldn't find {tried} on the map.\n\n"
+                "**Reply with just the place**, for example:\n\n"
+                "- _near Forum Mall, Koramangala_ (a landmark + the area)\n"
+                "- _Charminar, Hyderabad_ (name the city if it isn't Bengaluru)\n"
+                "- _12.9352, 77.6245_ (coordinates)\n\n"
+                "I'll add it to this report, so you don't need to type the issue again.\n\n" + _footer(cls, started))
     if cls["category"] == "other" and cls.get("source") == "vision" and not cls.get("is_civic_issue", True):
         return (f"🏙️ **{AGENT_NAME}**\n\nThis photo doesn't look like a civic issue to me. Send a photo of the pothole, "
                 "garbage, broken light or drain, with one line on where it is.\n\n" + _footer(cls, started))
@@ -974,6 +994,14 @@ def run_task(user_text, image_url=None, sender=""):
     if not _secret("TURSO_DATABASE_URL"):
         return f"🏙️ **{AGENT_NAME}**\n\nThis agent isn't configured yet (missing database secret)."
     ensure_schema()
+    pend = _PENDING.get(sender) if sender and not image_url else None
+    if pend and time.time() - pend[2] > PENDING_TTL:
+        _PENDING.pop(sender, None)
+        pend = None
+    if pend and _looks_like_place_only(text):
+        # Follow-up to "I couldn't find the place": this message is the place for the earlier report.
+        _PENDING.pop(sender, None)
+        return report(pend[0], pend[1], sender, started, where=text)
     m = _STATUS_RE.match(text)
     if m:
         return status_near(m.group(1).strip(" ?."), started)
