@@ -738,7 +738,7 @@ def index(page: int = 1, msg: str = ""):
 <select id="fcat" aria-label="Category"><option value="">All issues</option></select>
 <select id="fpri" aria-label="Priority"><option value="">All priorities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select>
 <select id="fst" aria-label="Status"><option value="">Open + fixed</option><option value="open">Open only</option><option value="resolved">Fixed only</option></select>
-<label class="mut"><input type="checkbox" id="fdemo"> hide demo</label>
+<label class="mut"><input type="checkbox" id="fdemo"> Real reports only</label>
 <span class="mut" id="count"></span></div>
 <div class="split" id="split"><div id="map"><noscript><div class="mapfail">🗺️ The live map needs JavaScript. The list has every incident.</div></noscript></div>
 <div class="side" id="side"><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></div></div>{demo_video_html()}</main>
