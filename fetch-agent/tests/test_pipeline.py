@@ -563,3 +563,29 @@ def test_other_cities():
     # Coordinates outside every covered city are refused, not filed.
     out = asyncio.run(pipeline.run_specialist_task("Pothole at 40.7128, -74.0060", sender="u-ny"))
     assert "outside the cities" in out["text"]
+
+
+def test_incident_page_timeline_history_and_back_to_map(monkeypatch):
+    """Feedback (geerken, 16 Dec): show when a spot was last fixed / if it recurred, and a Back to map button."""
+    from fastapi.testclient import TestClient
+
+    import web
+
+    monkeypatch.setattr(config, "ADMIN_TOKEN", "tok")
+    run("Pothole near Marathahalli bridge, two-wheelers swerving", sender="agent1qa")
+    c = TestClient(web.app)
+    h = {"X-Admin-Token": "tok"}
+    assert c.post("/api/admin/incident/CP-1001", json={"action": "fixed", "note": "Patched by crew"}, headers=h).status_code == 200
+    # A fixed incident no longer absorbs reports: the next one at the same spot is new, and shows the earlier fix.
+    r = run("pothole again at marathahalli bridge", sender="agent1qb")
+    assert r["incident_id"] == 1002
+    page = c.get("/incident/CP-1002").text
+    assert "← Back to map" in page and "Last verified fix here" in page and "CP-1001" in page
+    assert "Waiting for a fix" in page
+    old = c.get("/incident/CP-1001").text
+    assert "Marked fixed" in old and "Patched by crew" in old
+    # Reopening counts as a recurrence and shows on the timeline.
+    c.post("/api/admin/incident/CP-1001", json={"action": "open"}, headers=h)
+    j = c.get("/api/incident/CP-1001").json()
+    assert j["recurring"] == 1 and [e["kind"] for e in j["timeline"]] == ["reported", "fixed", "reopened"]
+    assert j["same_spot_history"][0]["code"] == "CP-1002"

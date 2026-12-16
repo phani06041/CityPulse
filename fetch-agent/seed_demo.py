@@ -24,6 +24,7 @@ def main() -> None:
         with store.connect() as con:
             ids = [r[0] for r in con.execute("SELECT id FROM incidents WHERE is_demo=1")]
             con.executemany("DELETE FROM reports WHERE incident_id=?", [(i,) for i in ids])
+            con.executemany("DELETE FROM updates WHERE incident_id=?", [(i,) for i in ids])
             con.execute("DELETE FROM incidents WHERE is_demo=1")
         print(f"removed {len(ids)} demo incidents")
         return
