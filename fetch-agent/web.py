@@ -82,7 +82,31 @@ def api_incident(code: str):
     inc = _load(code)
     reps = [{"ts": r["ts"], "text": r["text"], "photo": _safe_url(r["image_url"]), "severity": r["severity"]}
             for r in store.get_reports(inc["id"])]
-    return {**_public(inc), "complaint": inc.get("complaint") or "", "reports_list": reps}
+    hist = [{"code": store.code(h["id"]), "status": h["status"], "first_seen": h["first_seen"],
+             "last_seen": h["last_seen"], "reports": h["report_count"], "fixed_at": h["fixed_at"]}
+            for h in store.same_spot_history(inc)]
+    return {**_public(inc), "complaint": inc.get("complaint") or "", "reports_list": reps,
+            "timeline": _timeline(inc, store.get_reports(inc["id"]), store.get_updates(inc["id"])),
+            "same_spot_history": hist}
+
+
+def _is_fixed(status: str) -> bool:
+    return status in ("fixed", "resolved")
+
+
+def _timeline(inc: dict, reps: list[dict], ups: list[dict]) -> list[dict]:
+    """Public, citizen-facing timeline: reports plus verified status changes, oldest first."""
+    ev = []
+    for n, r in enumerate(reps):
+        ev.append({"ts": r["ts"], "kind": "reported" if n == 0 else "report",
+                   "title": "First reported" if n == 0 else f"Reported again (report {n + 1})",
+                   "text": r["text"] or "", "photo": _safe_url(r["image_url"])})
+    for u in ups:
+        ev.append({"ts": u["ts"], "kind": u["kind"],
+                   "title": "✅ Marked fixed" if u["kind"] == "fixed" else "♻️ Reopened: the problem came back",
+                   "text": u.get("note") or "", "photo": ""})
+    ev.sort(key=lambda e: e["ts"])
+    return ev
 
 
 HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -125,6 +149,14 @@ main{{max-width:1150px;margin:0 auto;padding:18px}}
 .card{{background:var(--card);border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 8px 24px #7c3aed1f;border-top:5px solid transparent;
 border-image:linear-gradient(90deg,#7c3aed,#db2777,#f97316,#facc15,#10b981,#0ea5e9) 1 0 0 0}}
 blockquote{{margin:8px 0;padding:10px 14px;background:linear-gradient(90deg,#f5f3ff,#fdf2f8);border-left:4px solid var(--acc);border-radius:8px}}
+.crumbs{{position:sticky;top:0;z-index:1000;display:flex;gap:10px;align-items:center;padding:8px 18px;background:#fffffff0;
+backdrop-filter:blur(6px);border-bottom:1px solid var(--line);box-shadow:0 2px 10px #0000000d}}
+a.back{{font-weight:700;text-decoration:none;padding:6px 12px;border-radius:99px;border:1px solid #ddd6fe;background:#fff}}
+.timeline{{list-style:none;margin:10px 0 0;padding:0 0 0 18px;border-left:3px solid #ddd6fe}}
+.timeline .ev{{position:relative;margin:0 0 12px;padding-left:6px}}
+.timeline .ev:before{{content:"";position:absolute;left:-26px;top:4px;width:13px;height:13px;border-radius:50%;background:#7c3aed;border:2px solid #fff}}
+.timeline .ev-fixed:before{{background:#16a34a}} .timeline .ev-reopened:before{{background:#e11d48}} .timeline .ev-wait:before{{background:#eab308}}
+.hist{{margin:6px 0 0;padding-left:20px}}
 .photos img{{max-width:240px;max-height:180px;border-radius:8px;margin:4px;border:1px solid var(--line)}}
 button{{font:inherit;padding:7px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;cursor:pointer;font-weight:600}}
 button:hover{{filter:brightness(1.05);transform:translateY(-1px)}}
@@ -298,7 +330,9 @@ const CITIES=[{"k": "bengaluru", "n": "Bengaluru", "c": [12.9716, 77.5946], "b":
 const cityOf=i=>(CITIES.find(c=>i.lat>=c.b[0][0]&&i.lat<=c.b[1][0]&&i.lon>=c.b[0][1]&&i.lon<=c.b[1][1])||{}).k||'';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let map=null, layer=null;
-if(window.L){ map=L.map('map',{preferCanvas:true}).setView([12.9716,77.5946],11); cpTiles(map); layer=L.layerGroup().addTo(map); }
+let view=null; try{ view=JSON.parse(sessionStorage.getItem('cpView')||'null'); }catch(e){}
+if(window.L){ map=L.map('map',{preferCanvas:true}).setView(view?view.c:[12.9716,77.5946],view?view.z:11); cpTiles(map); layer=L.layerGroup().addTo(map);
+  map.on('moveend',()=>{ const c=map.getCenter(); try{ sessionStorage.setItem('cpView',JSON.stringify({c:[c.lat,c.lng],z:map.getZoom()})); }catch(e){} }); }
 else { document.getElementById('map').innerHTML='<div class="mapfail">🗺️ The map could not load in this view. <a href="/" target="_blank" rel="noopener">Open CityPulse in a new tab ↗</a></div>'; }
 const ago=t=>{const m=(Date.now()/1000-t)/60; return m<60?Math.max(1,Math.round(m))+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago';};
 fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
@@ -315,8 +349,8 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
     d.innerHTML=`<span class="emo">${esc(i.emoji)}</span><span class="grow"><b>${esc(i.label)}</b> · ${esc(i.place)}
       <span class="mut">${i.ward?'· '+esc(i.ward):''} · ${ago(i.last_seen)}</span></span>
       <span class="mut">${i.reports} report${i.reports>1?'s':''}</span>
-      ${i.status==='resolved'?'<span class="pill demo">resolved</span>':''}${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`; return d; };
-  let rows=[], fitted=false;
+      ${(i.status==='resolved'||i.status==='fixed')?'<span class="pill demo">fixed</span>':''}${i.demo?'<span class="pill demo">demo</span>':''}<span class="pill ${esc(i.priority)}">${esc(i.priority)}</span>`; return d; };
+  let rows=[], fitted=!!view;  // a saved view (coming back from an incident) wins over auto-fit
   const PER=10;
   const show=p=>{ const pages=Math.ceil(rows.length/PER); list.replaceChildren(...rows.slice(p*PER,(p+1)*PER).map(row));
     if(!rows.length) list.innerHTML='<div class="row mut">Nothing matches these filters.</div>';
@@ -329,7 +363,7 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
     pager.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>{ show(+b.dataset.p); list.scrollIntoView({behavior:'smooth',block:'start'}); }); };
   const apply=(moved)=>{ const cy=$('fcity').value, q=$('q').value.trim().toLowerCase(), c=$('fcat').value, pr=$('fpri').value, st=$('fst').value, hd=$('fdemo').checked;
     try{ localStorage.setItem('cpTools',JSON.stringify({fcity:cy,sort:$('sort').value,fcat:c,fpri:pr,fst:st,fdemo:hd})); }catch(e){}
-    rows=items.filter(i=>(!cy||cityOf(i)===cy)&&(!c||i.category===c)&&(!pr||i.priority===pr)&&(!st||i.status===st)&&(!hd||!i.demo)
+    rows=items.filter(i=>(!cy||cityOf(i)===cy)&&(!c||i.category===c)&&(!pr||i.priority===pr)&&(!st||(st==='open'?i.status==='open':i.status!=='open'))&&(!hd||!i.demo)
       &&(!q||(i.place+' '+i.ward+' '+i.code+' '+i.label).toLowerCase().includes(q))).sort(SORT[$('sort').value]||SORT.priority);
     $('count').textContent=rows.length===items.length?`${items.length} incidents`:`${rows.length} of ${items.length}`;
     if(layer){ layer.clearLayers(); const pts=[];
@@ -436,6 +470,7 @@ async def agent_chat(body: AgentChat, request: Request):
 
 class AdminAction(BaseModel):
     action: str  # delete | demo | undemo | fixed | open
+    note: str = ""  # optional public note on the timeline, e.g. "Cleared by BBMP SWM crew"
 
 
 @app.post("/api/admin/incident/{code}")
@@ -452,7 +487,11 @@ def admin_incident(code: str, body: AdminAction, request: Request):
     elif act in ("demo", "undemo"):
         store.update_incident(inc["id"], {"is_demo": 1 if act == "demo" else 0})
     elif act in ("fixed", "open"):
-        store.update_incident(inc["id"], {"status": act})
+        fields = {"status": act}
+        if act == "open" and inc["status"] != "open":
+            fields["recurring_count"] = int(inc.get("recurring_count") or 0) + 1   # came back after a fix
+        store.update_incident(inc["id"], fields)
+        store.add_update(inc["id"], "fixed" if act == "fixed" else "reopened", body.note.strip())
     else:
         raise HTTPException(400, "action must be delete, demo, undemo, fixed or open")
     return {"ok": True, "code": store.code(inc["id"]), "action": act}
@@ -608,7 +647,7 @@ def index(page: int = 1, msg: str = ""):
 <option value="place">Place A–Z</option><option value="ward">Ward</option></select>
 <select id="fcat" aria-label="Category"><option value="">All issues</option></select>
 <select id="fpri" aria-label="Priority"><option value="">All priorities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select>
-<select id="fst" aria-label="Status"><option value="">Open + resolved</option><option value="open">Open only</option><option value="resolved">Resolved only</option></select>
+<select id="fst" aria-label="Status"><option value="">Open + fixed</option><option value="open">Open only</option><option value="resolved">Fixed only</option></select>
 <label class="mut"><input type="checkbox" id="fdemo"> hide demo</label>
 <span class="mut" id="count"></span></div><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></main>
 <script>{FRAME_JS}</script><script>{TILES_JS}</script><script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
@@ -644,10 +683,30 @@ def incident_page(code: str):
     reps = store.get_reports(inc["id"])
     photos = "".join(f'<a href="{_e(u)}" target="_blank" rel="noopener"><img src="{_e(u)}" alt="report photo" loading="lazy"></a>'
                      for u in (_safe_url(r["image_url"]) for r in reps) if u)
-    rows = "".join(
-        f'<div class="row"><span class="mut">{datetime.fromtimestamp(r["ts"], pipeline.IST).strftime("%d %b %H:%M")}</span>'
-        f'<span class="grow">{_e(r["text"])}</span><span class="mut">sev {_e(r["severity"])}</span></div>'
-        for r in reps)
+    when = lambda t: datetime.fromtimestamp(t, pipeline.IST).strftime("%d %b %Y, %H:%M")
+    tl = "".join(
+        f'<li class="ev ev-{_e(e["kind"])}"><span class="mut">{when(e["ts"])}</span> <b>{_e(e["title"])}</b>'
+        f'{("<br>" + _e(e["text"])) if e["text"] else ""}</li>'
+        for e in _timeline(inc, reps, store.get_updates(inc["id"])))
+    if p["status"] == "open":
+        tl += '<li class="ev ev-wait"><span class="mut">Now</span> <b>⏳ Waiting for a fix</b><br>' \
+              '<span class="mut">No fix has been verified yet. New reports here are added to this issue.</span></li>'
+    hist = store.same_spot_history(inc)
+    if hist:
+        fixes = [h["fixed_at"] for h in hist if h["fixed_at"]]
+        lead = (f"Last verified fix here: <b>{_e(when(max(fixes)))}</b>. " if fixes else "No earlier fix verified here. ")
+        lead += f"This spot has had {len(hist)} other {_e(p['label'].lower())} report{'s' if len(hist) > 1 else ''}."
+        hist_html = lead + '<ul class="hist">' + "".join(
+            f'<li><a href="/incident/{_e(store.code(h["id"]))}">{_e(store.code(h["id"]))}</a> · '
+            f'{_e(when(h["first_seen"]))} · {h["report_count"]} report{"s" if h["report_count"] > 1 else ""} · '
+            f'{"fixed " + _e(when(h["fixed_at"])) if h["fixed_at"] else ("fixed" if _is_fixed(h["status"]) else "open")}</li>'
+            for h in hist) + "</ul>"
+    else:
+        hist_html = (f'<span class="mut">First {_e(p["label"].lower())} report at this spot '
+                     f'(within {int(config.DEDUPE_RADIUS_M)} m). No recurrence so far.</span>')
+    status = "✅ fixed" if _is_fixed(p["status"]) else "open"
+    if p["recurring"]:
+        status += f" · ♻️ came back {p['recurring']}× after a fix"
     ward = pipeline._ward_label(inc)
     demo = '<span class="pill demo">demo</span> ' if p["demo"] else ""
     data = json.dumps({"lat": inc["lat"], "lon": inc["lon"], "pr": p["priority"]})
@@ -655,21 +714,27 @@ def incident_page(code: str):
           f'<meta property="og:image" content="{_e(staticmap.image_url(inc))}">'
           '<meta name="twitter:card" content="summary_large_image"></head>')
     return HEAD.format(title=f"{p['code']} · {p['label']} · CityPulse").replace("</head>", og, 1) + f"""
+<nav class="crumbs"><a class="back" href="/#map" id="back">← Back to map</a><span class="mut">/ {_e(p['code'])}</span>
+<a class="cta" href="/#report" style="margin-left:auto">📣 Report an issue</a></nav>
 <main>
 <div class="card">
-  <p style="float:right;margin:0"><a class="cta" href="/#report">📣 Report an issue</a></p>
   <h2 style="margin:0 0 6px">{_e(p['emoji'])} {_e(p['label'])} · {_e(p['code'])} {demo}<span class="pill {_e(p['priority'])}">{_e(p['priority'])}</span></h2>
-  <div>📍 {_e(p['place'])}{', ' + _e(ward) if ward else ''}</div>
-  <div>👥 {p['reports']} report{'s' if p['reports'] > 1 else ''} · first seen {_e(pipeline._date(inc['first_seen']))} · status: {_e(p['status'])} · severity {p['severity']}/5</div>
+  <div>📍 {_e(', '.join(x for x in (p['place'], ward) if x) or 'Pinned location')}</div>
+  <div>👥 {p['reports']} report{'s' if p['reports'] > 1 else ''} · first seen {_e(pipeline._date(inc['first_seen']))} · status: {status} · severity {p['severity']}/5</div>
   <div>🏢 Route to: {_e(p['department'])}</div>
   <p style="margin:12px 0 0"><b>Ready-to-file complaint</b> <button onclick="navigator.clipboard.writeText(document.getElementById('c').innerText)">Copy</button></p>
   <blockquote id="c">{_e(inc.get('complaint') or '')}</blockquote>
 </div>
 <div id="map" style="height:320px"></div>
 <div class="card" style="margin-top:14px"><b>Photos</b><div class="photos">{photos or '<span class="mut">No photos yet.</span>'}</div></div>
-<div class="list">{rows}</div>
+<div class="card"><b>🕒 Timeline</b><ol class="timeline">{tl}</ol></div>
+<div class="card"><b>📍 This spot's history</b><div style="margin-top:6px">{hist_html}</div></div>
+<p><a class="back" href="/#map">← Back to map</a></p>
 </main>
 <script>
+// Same-site visitor: go back in history so the map keeps its filters, position and scroll.
+document.querySelectorAll('a.back').forEach(a=>a.onclick=e=>{{ try{{ if(document.referrer&&new URL(document.referrer).origin===location.origin
+  &&new URL(document.referrer).pathname==='/'&&history.length>1){{ e.preventDefault(); history.back(); }} }}catch(_){{}} }});
 {TILES_JS}
 const d={data};const COL={{CRITICAL:'#e11d48',HIGH:'#f97316',MEDIUM:'#eab308',LOW:'#16a34a'}};
 const map=L.map('map').setView([d.lat,d.lon],17);

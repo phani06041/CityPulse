@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS reports (
     classifier TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rep_inc ON reports(incident_id);
+CREATE TABLE IF NOT EXISTS updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    ts REAL NOT NULL,
+    kind TEXT NOT NULL,
+    note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_upd_inc ON updates(incident_id);
 CREATE TABLE IF NOT EXISTS photos (
     key TEXT PRIMARY KEY,
     mime TEXT NOT NULL,
@@ -376,8 +384,46 @@ def stats() -> dict:
     return {k: int(row[k] or 0) for k in row.keys()}
 
 
+def add_update(incident_id: int, kind: str, note: str = "", ts: float | None = None) -> None:
+    """A verified status change (fixed / reopened) for the public timeline."""
+    with connect() as con:
+        con.execute("INSERT INTO updates (incident_id, ts, kind, note) VALUES (?,?,?,?)",
+                    (incident_id, ts or time.time(), kind, note[:300]))
+
+
+def get_updates(incident_id: int) -> list[dict]:
+    with connect() as con:
+        rows = con.execute("SELECT ts, kind, note FROM updates WHERE incident_id=? ORDER BY ts",
+                           (incident_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def same_spot_history(inc: dict) -> list[dict]:
+    """Other incidents of the same kind at the same spot (any status), oldest first: shows recurrence."""
+    d = config.DEDUPE_RADIUS_M / 111_000 * 1.5
+    with connect() as con:
+        rows = con.execute(
+            """SELECT id, category, lat, lon, place, first_seen, last_seen, report_count, status FROM incidents
+               WHERE category=? AND id<>? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?""",
+            (inc["category"], inc["id"], inc["lat"] - d, inc["lat"] + d, inc["lon"] - d, inc["lon"] + d),
+        ).fetchall()
+    out = [dict(r) for r in rows if haversine_m(inc["lat"], inc["lon"], r["lat"], r["lon"]) <= config.DEDUPE_RADIUS_M]
+    if not out:
+        return []
+    with connect() as con:
+        ids = [r["id"] for r in out]
+        fixed = con.execute(
+            f"SELECT incident_id, MAX(ts) AS ts FROM updates WHERE kind='fixed' AND incident_id IN ({','.join('?' * len(ids))})"
+            " GROUP BY incident_id", ids).fetchall()
+    fixed_at = {r["incident_id"]: r["ts"] for r in fixed}
+    for r in out:
+        r["fixed_at"] = fixed_at.get(r["id"])
+    return sorted(out, key=lambda r: r["first_seen"])
+
+
 def delete_incident(incident_id: int) -> bool:
     with connect() as con:
         con.execute("DELETE FROM reports WHERE incident_id=?", (incident_id,))
+        con.execute("DELETE FROM updates WHERE incident_id=?", (incident_id,))
         cur = con.execute("DELETE FROM incidents WHERE id=?", (incident_id,))
         return cur is not None
