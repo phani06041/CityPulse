@@ -5,6 +5,7 @@ Routes: /  ·  /incident/CP-1001  ·  /api/health  ·  /api/stats  ·  /api/inci
 
 from __future__ import annotations
 
+import os
 import re
 
 import hmac
@@ -30,6 +31,9 @@ async def _lifespan(_app):
 
 
 app = FastAPI(title="CityPulse", docs_url=None, redoc_url=None, lifespan=_lifespan)
+# Demo video files (static/demo/): served with range requests so the video can seek.
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+app.mount("/demo", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "demo")), name="demo")
 
 
 def _e(v) -> str:
@@ -314,6 +318,48 @@ FOOT = FOOT.replace("<footer>", "<footer>" + THEME_FOOT + "<br><br>", 1).replace
     "</footer>", '</footer><canvas id="xm-snow" aria-hidden="true"></canvas>'
     '<button id="xm-toggle" type="button" title="Turn snow on or off">❄️ Snow</button><script>' + SNOW_JS + "</script>", 1)
 # ---- end Merry Shipmas theme ---------------------------------------------------------
+
+
+# ---- Merry Shipmas credits + demo video ----------------------------------------------
+AGENTVERSE_PROFILE = ("https://agentverse.ai/agents/details/"
+                      "agent1qthq4682l33z7uuachj4v7ky7s9x7p0xdasd6q3g45yg6z4y27zpsg262lu/profile")
+CREDITS = ('<div class="ms-credits">Built for Merry Shipmas 2026 — Fetch.ai × ASI:One.<br>'
+           'Agent code: <a href="https://github.com/phani06041/CityPulse" target="_blank" rel="noopener">'
+           'github.com/phani06041/CityPulse</a> · Agent profile: <a href="' + AGENTVERSE_PROFILE +
+           '" target="_blank" rel="noopener">Agentverse</a></div>')
+
+
+# Paste the voiced YouTube link here, or set DEMO_VIDEO_URL on Render (no code change).
+DEFAULT_DEMO_VIDEO = ""
+
+
+def _youtube_id(url: str) -> str:
+    """The 11-character video id from any usual YouTube link, or ""."""
+    m = re.search(r"(?:youtu\.be/|[?&]v=|/(?:embed|shorts|live)/)([A-Za-z0-9_-]{11})", url or "")
+    return m.group(1) if m else ""
+
+
+def demo_video_html() -> str:
+    """'Watch the demo' block. A YouTube link in DEMO_VIDEO_URL (Render env) wins; otherwise the mp4 in static/demo/."""
+    vid = _youtube_id(os.environ.get("DEMO_VIDEO_URL", DEFAULT_DEMO_VIDEO))
+    player = (f'<iframe src="https://www.youtube-nocookie.com/embed/{vid}?rel=0" title="CityPulse demo video" loading="lazy" '
+              'allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>'
+              if vid else
+              '<video controls playsinline preload="none" poster="/demo/citypulse-demo-poster.jpg">'
+              '<source src="/demo/citypulse-demo.mp4" type="video/mp4"></video>')
+    return f'<section class="ms-demo" id="demo"><h2>🎬 Watch the demo</h2><div class="ms-frame">{player}</div></section>'
+
+
+MS_CSS = """
+.ms-credits{margin:4px auto 0;max-width:720px;line-height:1.7}
+.ms-credits a{color:#7c3aed;font-weight:600}
+.ms-demo{margin:22px 0}.ms-demo h2{margin:0 0 10px;font-size:20px}
+.ms-frame{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#000;box-shadow:0 10px 30px #0002}
+.ms-frame iframe,.ms-frame video{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+"""
+HEAD = HEAD.replace("</style>", MS_CSS.replace("{", "{{").replace("}", "}}") + "</style>", 1)
+FOOT = FOOT.replace("</footer>", "<br><br>" + CREDITS + "</footer>", 1)
+# ---- end credits ---------------------------------------------------------------------
 
 TILES_JS = """
 function cpTiles(map){
@@ -649,7 +695,7 @@ def index(page: int = 1, msg: str = ""):
 <select id="fpri" aria-label="Priority"><option value="">All priorities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select>
 <select id="fst" aria-label="Status"><option value="">Open + fixed</option><option value="open">Open only</option><option value="resolved">Fixed only</option></select>
 <label class="mut"><input type="checkbox" id="fdemo"> hide demo</label>
-<span class="mut" id="count"></span></div><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div></main>
+<span class="mut" id="count"></span></div><div class="list" id="list">{rows}</div><div class="pager" id="pager">{pager}</div>{demo_video_html()}</main>
 <script>{FRAME_JS}</script><script>{TILES_JS}</script><script>{MAP_JS}</script><script>{REPORT_JS}</script>""" + FOOT
 
 
