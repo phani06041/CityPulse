@@ -582,8 +582,7 @@ def _complaint(inc, note=""):
 
 
 def _footer(cls, started):
-    return (f"_⚡ {AGENT_NAME} on Agentverse · classifier: {(cls or {}).get('model') or 'keyword-rules'} · "
-            f"{int((time.monotonic() - started) * 1000)} ms_")
+    return f"_⚡ {AGENT_NAME} on Agentverse · answered in {time.monotonic() - started:.1f} s_"
 
 
 PRIORITY_BADGE = {"CRITICAL": "🟥", "HIGH": "🟧", "MEDIUM": "🟨", "LOW": "🟩"}

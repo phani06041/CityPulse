@@ -200,7 +200,7 @@ def test_vision_result_used(monkeypatch):
     assert seen["url"] == "https://img.test/p.jpg"
     assert "Garbage" in r["text"] and "Severity 5/5" in r["text"]
     assert "Large garbage heap" in r["text"]
-    assert "classifier: gemini-flash" in r["text"]
+    assert _cls().startswith("gemini-flash") and "gemini" not in r["text"]
 
 
 def test_gemini_failure_falls_back(monkeypatch):
@@ -211,7 +211,7 @@ def test_gemini_failure_falls_back(monkeypatch):
 
     monkeypatch.setattr(classify, "_gemini", boom)
     r = run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
-    assert "Pothole" in r["text"] and "classifier: keyword-rules" in r["text"]
+    assert "Pothole" in r["text"] and _cls() == "keywords"
 
 
 def test_gemini_timeout_falls_back_fast(monkeypatch):
@@ -224,7 +224,7 @@ def test_gemini_timeout_falls_back_fast(monkeypatch):
     monkeypatch.setattr(classify, "_gemini", slow)
     t = time.perf_counter()
     r = run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg", sender="a")
-    assert time.perf_counter() - t < 2 and "keyword-rules" in r["text"]
+    assert time.perf_counter() - t < 2 and _cls() == "keywords"
 
 
 def test_no_key_never_calls_gemini(monkeypatch):
@@ -232,7 +232,8 @@ def test_no_key_never_calls_gemini(monkeypatch):
         raise AssertionError("called")
 
     monkeypatch.setattr(classify, "_gemini", never)
-    assert "keyword-rules" in run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg")["text"]
+    run("Pothole near Marathahalli bridge", image_url="https://img.test/p.jpg")
+    assert _cls() == "keywords"
 
 
 def test_data_url_image_part():
@@ -608,3 +609,9 @@ def test_incident_page_timeline_history_and_back_to_map(monkeypatch):
     j = c.get("/api/incident/CP-1001").json()
     assert j["recurring"] == 1 and [e["kind"] for e in j["timeline"]] == ["reported", "fixed", "reopened"]
     assert j["same_spot_history"][0]["code"] == "CP-1002"
+
+def _cls():
+    """The classifier recorded for the latest report (it is no longer shown to users)."""
+    from citypulse import store
+    rows = [r for i in store.list_incidents() for r in store.get_reports(i["id"])]
+    return max(rows, key=lambda r: (r["ts"], r["id"]))["classifier"] if rows else ""

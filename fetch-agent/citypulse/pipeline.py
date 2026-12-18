@@ -120,8 +120,8 @@ def _card(inc: dict, *, merged: bool, already: bool, reasons: list[str], now: fl
 
 def _footer(cls: dict | None, started: float) -> str:
     ms = int((time.perf_counter() - started) * 1000)
-    model = (cls or {}).get("model") or "keyword-rules"
-    return f"`agent: {AGENT_NAME} | classifier: {model} | latency: {ms} ms`"
+    # The model name stays in the logs only; users just see who answered and how fast.
+    return f"_⚡ {AGENT_NAME} · answered in {ms / 1000:.1f} s_"
 
 
 # ---------------- modes ----------------
