@@ -528,7 +528,7 @@ async def web_report(body: WebReport, request: Request):
     sender = "web:" + (body.client_id or ip or "anon")[:64]
     res = await pipeline.run_specialist_task(text, image_url=image, sender=sender, where=where)
     inc_id = res.get("incident_id")
-    return {"text": res.get("text", ""), "model": res.get("model"), "latency_ms": res.get("latency_ms"),
+    return {"text": res.get("text", ""), "latency_ms": res.get("latency_ms"),
             "incident": store.code(inc_id) if inc_id else None, "merged": res.get("merged", False),
             "needs_place": bool(res.get("needs_place")), "place_tried": res.get("place_tried") or ""}
 
