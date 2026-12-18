@@ -457,8 +457,12 @@ fetch('/api/incidents',{cache:'no-store'}).then(r=>r.json()).then(items=>{
         mk.addTo(layer).bindPopup(`<b>${esc(i.emoji)} ${esc(i.label)}</b> · ${esc(i.code)}<br>${esc(i.place)}<br>
            ${esc(i.priority)} · ${i.reports} report${i.reports>1?'s':''}${i.demo?' · demo':''}<br><a href="/incident/${esc(i.code)}">Open</a>`);
         pts.push([i.lat,i.lon]); });
-      const C=CITIES.find(x=>x.k===cy);
-      if(moved===true||!fitted){ if(pts.length) map.fitBounds(pts,{padding:[30,30],maxZoom:14}); else if(C) map.fitBounds(C.b); fitted=true; } }
+      // Tester note (v4): with "All cities" the map opened over all of India. Zoom to the chosen city, or the busiest one.
+      let C=CITIES.find(x=>x.k===cy);
+      if(!C){ const n={}; rows.forEach(i=>{const k=cityOf(i); if(k) n[k]=(n[k]||0)+1;});
+        const top=Object.keys(n).sort((a,b)=>n[b]-n[a])[0]; C=CITIES.find(x=>x.k===top)||CITIES[0]; }
+      if(moved===true||!fitted){ const inC=pts.filter(p=>p[0]>=C.b[0][0]&&p[0]<=C.b[1][0]&&p[1]>=C.b[0][1]&&p[1]<=C.b[1][1]);
+        if(inC.length) map.fitBounds(inC,{padding:[30,30],maxZoom:14}); else map.fitBounds(C.b); fitted=true; } }
     show(0); };
   ['sort','fcat','fpri','fst','fdemo'].forEach(id=>$(id).onchange=apply); $('fcity').onchange=()=>apply(true); $('q').oninput=apply;
   // Stat tiles double as quick filters.
@@ -624,7 +628,7 @@ REPORT_FORM = """
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
       <select id="rc" name="city" aria-label="City" style="font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"><option value="bengaluru">Bengaluru</option><option value="hyderabad">Hyderabad</option><option value="chennai">Chennai</option><option value="mumbai">Mumbai</option><option value="delhi">Delhi</option><option value="pune">Pune</option></select>
       <input id="rw" name="where" maxlength="200" placeholder="Where? Landmark + area, e.g. near Silk Board junction" style="flex:1;min-width:220px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)">
-      <button type="button" id="loc">📍 Use my location</button>
+      <button type="button" id="loc" title="Use my location">📍 My location</button>
       <label class="mut" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="file" id="rp" accept="image/*"> 📷 Photo (optional)</label>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
