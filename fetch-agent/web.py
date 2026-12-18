@@ -521,7 +521,7 @@ async def web_report(body: WebReport, request: Request):
     if not text and not image:
         raise HTTPException(400, "Describe the issue or add a photo.")
     if not where:
-        raise HTTPException(400, "Say where it is: a landmark and area, or tap Use my location.")
+        raise HTTPException(400, "Say where it is: a landmark and area, or tap My location.")
     sender = "web:" + (body.client_id or ip or "anon")[:64]
     res = await pipeline.run_specialist_task(text, image_url=image, sender=sender, where=where)
     inc_id = res.get("incident_id")
@@ -682,7 +682,7 @@ $('rf').onsubmit=async e=>{ e.preventDefault(); const t0=Date.now(); $('rs').dis
     if(j.needs_place){
       $('rout').style.display='none';
       const tried=j.place_tried?`“${j.place_tried}”`:'that place';
-      $('rmsg').innerHTML=`📍 Couldn't find ${escR(tried)} on the map. Add a <b>landmark + area</b>, like <i>near Forum Mall, Koramangala</i> (name the city if it isn't Bengaluru), or tap <b>📍 Use my location</b>. Then press Send again.`;
+      $('rmsg').innerHTML=`📍 Couldn't find ${escR(tried)} on the map. Add a <b>landmark + area</b>, like <i>near Forum Mall, Koramangala</i> (name the city if it isn't Bengaluru), or tap <b>📍 My location</b>. Then press Send again.`;
       $('rw').classList.add('needplace'); $('loc').classList.add('pulse'); $('rw').focus(); $('rw').select();
       return;
     }
