@@ -140,6 +140,9 @@ main{{max-width:1150px;margin:0 auto;padding:18px}}
 .maploading span{{width:18px;height:18px;border-radius:50%;border:3px solid #c4b5fd;border-top-color:#7c3aed;animation:mlspin .8s linear infinite;flex:none}}
 .maploading.gone{{opacity:0;pointer-events:none}}
 @keyframes mlspin{{to{{transform:rotate(360deg)}}}}
+.smp{{margin:8px 0 2px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}}.smp .lbl{{font-size:13px;color:#64748b;margin-right:2px}}
+.chip{{display:inline-flex;align-items:center;gap:6px;border:1px solid #ddd6fe;background:#f5f3ff;color:#4c1d95;border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}}
+.chip small{{color:#7c3aed;opacity:.75;font-size:11px}}.chip:hover{{background:#ede9fe}}
 #map{{height:520px;border-radius:16px;border:3px solid #fff;box-shadow:0 8px 28px #7c3aed33;background:#eef2f7}}
 .mapfail{{height:100%;display:grid;place-items:center;text-align:center;padding:20px;font-weight:600}}
 .framebar{{display:none;background:#14532d;color:#fff;text-align:center;padding:8px;font-weight:600}} .framebar a{{color:#fde68a}}
@@ -625,6 +628,7 @@ REPORT_FORM = """
   <a href="https://asi1.ai/ai/citypulse-bengaluru" target="_blank" rel="noopener">@citypulse-bengaluru on ASI:One</a>. Reports of the same problem get merged.</p>
   <form id="rf" method="post" action="/report">
     <textarea id="rt" name="text" rows="2" maxlength="500" placeholder="What's wrong? e.g. Big pothole, two-wheelers swerving" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"></textarea>
+    <div class="smp"><span class="lbl">Try a sample:</span><button type="button" class="chip" data-t="Big pothole, two-wheelers swerving" data-w="near Silk Board junction" data-c="bengaluru">🕳️ Pothole<small>Bengaluru</small></button><button type="button" class="chip" data-t="Garbage pile spilling onto the road" data-w="80 Feet Road, Koramangala 4th Block" data-c="bengaluru">🗑️ Garbage<small>Bengaluru</small></button><button type="button" class="chip" data-t="Streetlight not working, very dark at night" data-w="BDA Complex, HSR Layout" data-c="bengaluru">💡 Streetlight<small>Bengaluru</small></button><button type="button" class="chip" data-t="Knee-deep water after rain, cars stalling" data-w="near Hitech City metro, Madhapur" data-c="hyderabad">🌊 Waterlogging<small>Hyderabad</small></button><button type="button" class="chip" data-t="Footpath slabs broken, people walking on the road" data-w="T Nagar bus stand" data-c="chennai">🚶 Broken footpath<small>Chennai</small></button><button type="button" class="chip" data-t="Overflowing bin near the station, smells bad" data-w="outside Andheri station west" data-c="mumbai">🗑️ Garbage<small>Mumbai</small></button></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
       <select id="rc" name="city" aria-label="City" style="font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)"><option value="bengaluru">Bengaluru</option><option value="hyderabad">Hyderabad</option><option value="chennai">Chennai</option><option value="mumbai">Mumbai</option><option value="delhi">Delhi</option><option value="pune">Pune</option></select>
       <input id="rw" name="where" maxlength="200" placeholder="Where? Landmark + area, e.g. near Silk Board junction" style="flex:1;min-width:220px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line)">
@@ -635,10 +639,6 @@ REPORT_FORM = """
       <button type="submit" id="rs" style="background:var(--acc);color:#fff;border-color:var(--acc)">Send report</button>
       <button type="button" id="asi" title="Copies your report and opens CityPulse on ASI:One" style="background:#111;color:#fff;border-color:#111">💬 Raise on ASI:One</button>
       <span class="mut" id="rmsg"></span>
-      <span class="mut" style="margin-left:auto;font-size:13px">Try the samples:
-        <a href="#" data-t="Big pothole, two-wheelers swerving" data-w="near Silk Board junction">pothole</a> ·
-        <a href="#" data-t="Garbage pile spilling onto the road" data-w="80 Feet Road, Koramangala 4th Block">garbage</a> ·
-        <a href="#" data-t="Streetlight not working, very dark at night" data-w="BDA Complex, HSR Layout">streetlight</a></span>
     </div>
   </form>
   <div id="rout" style="display:none;margin-top:12px"></div>
@@ -649,7 +649,7 @@ const escR=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'
 (function(){
 const $=id=>document.getElementById(id); let lat=null, lon=null, img=null;
 let cid; try{cid=localStorage.getItem('cp_cid')||(Math.random().toString(36).slice(2)+Date.now().toString(36)); localStorage.setItem('cp_cid',cid);}catch(e){cid=Math.random().toString(36).slice(2);}
-document.querySelectorAll('[data-t]').forEach(a=>a.onclick=e=>{e.preventDefault(); $('rt').value=a.dataset.t; $('rw').value=a.dataset.w; lat=lon=null;});
+document.querySelectorAll('#rf [data-t]').forEach(a=>a.onclick=e=>{e.preventDefault(); $('rt').value=a.dataset.t; $('rw').value=a.dataset.w; if(a.dataset.c) $('rc').value=a.dataset.c; lat=lon=null; $('rt').focus();});
 $('loc').onclick=()=>{ if(!navigator.geolocation){$('rmsg').textContent='Location not available here.';return;}
   $('rmsg').textContent='Getting your location…';
   navigator.geolocation.getCurrentPosition(async p=>{lat=p.coords.latitude; lon=p.coords.longitude;
