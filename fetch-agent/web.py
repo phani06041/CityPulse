@@ -113,7 +113,7 @@ def _timeline(inc: dict, reps: list[dict], ups: list[dict]) -> list[dict]:
     return ev
 
 
-HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <link rel="preconnect" href="https://tile.openstreetmap.org">
@@ -136,6 +136,10 @@ main{{max-width:1150px;margin:0 auto;padding:18px}}
 .t0{{background:linear-gradient(135deg,#7c3aed,#c026d3)}} .t1{{background:linear-gradient(135deg,#0ea5e9,#2563eb)}}
 .t2{{background:linear-gradient(135deg,#10b981,#059669)}} .t3{{background:linear-gradient(135deg,#f97316,#e11d48)}}
 .t4{{background:linear-gradient(135deg,#f59e0b,#d97706)}}
+.maploading{{position:absolute;inset:0;z-index:500;display:flex;align-items:center;justify-content:center;gap:10px;background:#eef2f7;color:#334155;font-weight:600;font-size:.95rem;transition:opacity .4s;text-align:center;padding:20px}}
+.maploading span{{width:18px;height:18px;border-radius:50%;border:3px solid #c4b5fd;border-top-color:#7c3aed;animation:mlspin .8s linear infinite;flex:none}}
+.maploading.gone{{opacity:0;pointer-events:none}}
+@keyframes mlspin{{to{{transform:rotate(360deg)}}}}
 #map{{height:520px;border-radius:16px;border:3px solid #fff;box-shadow:0 8px 28px #7c3aed33;background:#eef2f7}}
 .mapfail{{height:100%;display:grid;place-items:center;text-align:center;padding:20px;font-weight:600}}
 .framebar{{display:none;background:#14532d;color:#fff;text-align:center;padding:8px;font-weight:600}} .framebar a{{color:#fde68a}}
@@ -377,8 +381,15 @@ FOOT = FOOT.replace("</footer>", "<br><br>" + CREDITS + "</footer>", 1)
 TILES_JS = """
 function cpTiles(map){
   // OpenStreetMap's own tiles: free, no API key.
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    {maxZoom:19,keepBuffer:4,attribution:'© OpenStreetMap contributors'}).addTo(map);
+  const t=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {maxZoom:19,keepBuffer:4,attribution:'© OpenStreetMap contributors'});
+  // Tester note (v4): the tiles can take ~10 s, so say the map is loading instead of showing a blank box.
+  const box=map.getContainer(),chip=document.createElement('div');
+  chip.className='maploading';chip.setAttribute('role','status');chip.innerHTML='<span></span>Loading the map… incidents are in the list meanwhile';
+  box.appendChild(chip);
+  const done=()=>chip.classList.add('gone');
+  t.on('load',done);setTimeout(done,20000);
+  t.addTo(map);
 }
 """
 
